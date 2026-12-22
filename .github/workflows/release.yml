@@ -7,7 +7,7 @@ name: Release
 #
 # In launchdarkly-labs/cloudfront-reverse-proxy only admins can run it. It releases what's already on main,
 # so it doesn't run the AWS integration test; run that before merging. It does rerun the offline Terraform
-# checks. Its notes are how to deploy that version and GitHub's list of the pull requests merged since the
+# and CloudFormation checks (terraform.yml). Its notes are how to deploy that version and GitHub's list of the pull requests merged since the
 # last release, so pull request titles are the changelog.
 
 on:

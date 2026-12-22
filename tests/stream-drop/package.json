@@ -6,9 +6,9 @@
     "test": "node stream-drop-test.js"
   },
   "dependencies": {
-    "@launchdarkly/react-sdk": "^4.1.28",
+    "@launchdarkly/react-sdk": "^4.2.11",
     "esbuild": "^0.28.2",
-    "playwright": "^1.64.1",
+    "playwright": "^1.66.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   }

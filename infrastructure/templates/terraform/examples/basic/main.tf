@@ -32,8 +32,14 @@ provider "aws" {
 module "proxy" {
   source = "../.."
 
-  name        = var.name
-  domain_name = var.domain_name
+  name            = var.name
+  domain_name     = var.domain_name
+  certificate_arn = var.certificate_arn
+
+  # Route groups. For server-side SDKs only, set client_side_routes = false and server_side_routes = true.
+  client_side_routes   = var.client_side_routes
+  server_side_routes   = var.server_side_routes
+  observability_routes = var.observability_routes
 }
 
 variable "name" {
@@ -48,6 +54,30 @@ variable "domain_name" {
   default     = ""
 }
 
+variable "certificate_arn" {
+  description = "ACM certificate in us-east-1 for domain_name, for DNS outside Route 53. Create the CNAME in the dns_record output yourself."
+  type        = string
+  default     = ""
+}
+
+variable "client_side_routes" {
+  description = "Routes for client-side JavaScript SDKs."
+  type        = bool
+  default     = true
+}
+
+variable "server_side_routes" {
+  description = "Routes for server-side SDKs."
+  type        = bool
+  default     = false
+}
+
+variable "observability_routes" {
+  description = "Routes for the observability and session replay plugins."
+  type        = bool
+  default     = true
+}
+
 variable "tags" {
   description = "Tags for every resource that supports them."
   type        = map(string)
@@ -57,4 +87,9 @@ variable "tags" {
 output "proxy_url" {
   description = "URL to use in your LaunchDarkly SDK configuration"
   value       = module.proxy.proxy_url
+}
+
+output "dns_record" {
+  description = "With certificate_arn, the CNAME to create at your DNS provider"
+  value       = module.proxy.dns_record
 }

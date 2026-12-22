@@ -4,11 +4,12 @@ name: Terraform integration test
 # destroys everything (tests/integration). Runs by hand; run it before merging changes to the proxy. In
 # launchdarkly-labs/cloudfront-reverse-proxy only admins can run it; in a fork, anyone with write access can.
 #
-# Setup: three secrets in the "integration" GitHub environment. All three are secrets so GitHub masks them
+# Setup: four secrets in the "integration" GitHub environment. All four are secrets so GitHub masks them
 # wherever they appear in the logs, including inside URLs and DNS names.
 #   AWS_INTEGRATION_ROLE_ARN  IAM role this environment can assume through GitHub OIDC
 #   TEST_DOMAIN_NAME          Domain to deploy to, in a public Route 53 hosted zone the role can edit
 #   LD_CLIENT_SIDE_ID         LaunchDarkly client-side ID
+#   LD_SDK_KEY                LaunchDarkly server-side SDK key for the same environment
 
 on:
   workflow_dispatch:
@@ -37,7 +38,7 @@ jobs:
     needs: authorize
     runs-on: ubuntu-latest
     environment: integration
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     defaults:
       run:
@@ -49,6 +50,7 @@ jobs:
       # Passed through the environment, not written into the scripts, so they're never part of a command line.
       TEST_DOMAIN_NAME: ${{ secrets.TEST_DOMAIN_NAME }}
       LD_CLIENT_SIDE_ID: ${{ secrets.LD_CLIENT_SIDE_ID }}
+      TF_VAR_sdk_key: ${{ secrets.LD_SDK_KEY }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,6 +63,7 @@ jobs:
           [ "$HAS_ROLE" = true ] || missing="$missing AWS_INTEGRATION_ROLE_ARN"
           [ -n "$TEST_DOMAIN_NAME" ] || missing="$missing TEST_DOMAIN_NAME"
           [ -n "$LD_CLIENT_SIDE_ID" ] || missing="$missing LD_CLIENT_SIDE_ID"
+          [ -n "$TF_VAR_sdk_key" ] || missing="$missing LD_SDK_KEY"
           if [ -n "$missing" ]; then
             echo "::error::Add these secrets to the \"integration\" environment:$missing"; exit 1
           fi
@@ -70,7 +73,7 @@ jobs:
           terraform_version: latest
           terraform_wrapper: false
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_INTEGRATION_ROLE_ARN }}
           aws-region: us-east-1

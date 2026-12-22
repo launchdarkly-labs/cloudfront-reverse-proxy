@@ -84,7 +84,7 @@ jobs:
           fi
           echo "${ACTION} ${PROXY_NAME} with ${TOOL}, $([ -n "$PROXY_DOMAIN_NAME" ] && echo "on the custom domain" || echo "on the CloudFront domain")."
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
           aws-region: us-east-1
@@ -145,34 +145,22 @@ jobs:
           # In the log, not the job summary, so a custom domain stays masked.
           echo "Proxy URL: ${url}"
 
-      # Deleting the stack leaves the certificate's DNS validation record and the lookup function's log
-      # group, so delete those too. The validation record is only deleted once no certificate for the
-      # domain is left, so a certificate from another deployment stays valid.
+      # Deletes only the proxy's own stack, which owns its lookup function's log group. Before 1.2.0, Lambda
+      # created that log group outside the stack, so it's deleted here. The stack deletes the
+      # certificate's DNS validation record itself, if it created it and no other certificate needs it.
       - name: CloudFormation destroy
         if: inputs.tool == 'cloudformation' && inputs.action == 'destroy'
         run: |
+          description=$(aws cloudformation describe-stacks --stack-name "$PROXY_NAME" --query 'Stacks[0].Description' --output text)
+          case "$description" in
+            "CloudFront proxy for LaunchDarkly"*) ;;
+            *) echo "::error::${PROXY_NAME} is not a LaunchDarkly CloudFront proxy stack. Nothing was deleted."; exit 1 ;;
+          esac
+          owner=$(aws cloudformation describe-stacks --stack-name "$PROXY_NAME" \
+            --query "Stacks[0].Outputs[?OutputKey=='ValidationRecordOwner'].OutputValue | [0]" --output text)
           aws cloudformation delete-stack --stack-name "$PROXY_NAME"
           aws cloudformation wait stack-delete-complete --stack-name "$PROXY_NAME"
           aws logs delete-log-group --log-group-name "/aws/lambda/${PROXY_NAME}-hosted-zone-lookup" 2>/dev/null || true
-
-          domain="$PROXY_DOMAIN_NAME"
-          [ -n "$domain" ] || exit 0
-          certs=$(aws acm list-certificates --query "CertificateSummaryList[?DomainName=='${domain}'].CertificateArn" --output text)
-          if [ -n "$certs" ]; then
-            echo "A certificate for the domain still exists, so its validation record stays."; exit 0
+          if [ -n "$PROXY_DOMAIN_NAME" ] && [ "$owner" != stack ]; then
+            echo "The certificate validation record is still in Route 53, because it isn't certain the stack created it. Delete it yourself if no certificate needs it."
           fi
-          parent="${domain#*.}"
-          zone=$(aws route53 list-hosted-zones-by-name --dns-name "$parent" \
-            --query "HostedZones[?Name=='${parent}.' && Config.PrivateZone==\`false\`].Id | [0]" --output text)
-          [ "$zone" != None ] || exit 0
-          # Only "_<token>.<domain>." records that point at ACM, not ones for subdomains of the domain.
-          aws route53 list-resource-record-sets --hosted-zone-id "$zone" \
-            --query "ResourceRecordSets[?Type=='CNAME']" --output json > cname-records.json
-          jq -c --arg domain "${domain}." '.[]
-            | select((.Name | startswith("_")) and (.Name | split(".") | .[1:] | join(".")) == $domain)
-            | select(.ResourceRecords[0].Value | endswith(".acm-validations.aws."))' cname-records.json |
-          while read -r record; do
-            aws route53 change-resource-record-sets --hosted-zone-id "$zone" \
-              --change-batch "{\"Changes\":[{\"Action\":\"DELETE\",\"ResourceRecordSet\":${record}}]}" > /dev/null
-            echo "Deleted the certificate validation record."
-          done
