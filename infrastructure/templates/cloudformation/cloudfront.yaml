@@ -1,9 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: CloudFront proxy for LaunchDarkly with automatic certificate creation and DNS validation (v1.1.0)
+Description: CloudFront proxy for LaunchDarkly SDKs and events, with automatic certificate creation and DNS validation (v1.2.0)
 
 Metadata:
-  Version: '1.1.0'
-  LastUpdated: '2026-10-21'
+  Version: '1.2.0'
+  LastUpdated: '2026-12-22'
   Author: 'AWS CloudFront Proxy for LaunchDarkly'
 
 Parameters:
@@ -15,7 +15,37 @@ Parameters:
   DomainName:
     Type: String
     Default: ''
-    Description: 'Your custom domain (e.g. flags.example.com) - will auto-create certificate and DNS records'
+    Description: 'Your custom domain (e.g. flags.example.com) - will auto-create certificate and DNS records, unless CertificateArn is set'
+  HostedZoneName:
+    Type: String
+    Default: ''
+    Description: 'Optional public Route 53 hosted zone for DomainName (e.g. example.com). Leave empty to use the closest match in this account.'
+  CertificateArn:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^arn:aws[a-z-]*:acm:us-east-1:[0-9]{12}:certificate/[A-Za-z0-9-]+$'
+    ConstraintDescription: must be empty or an ACM certificate ARN in us-east-1
+    Description: 'Optional. An existing ACM certificate in us-east-1 for DomainName, for DNS outside Route 53. No certificate, hosted zone lookup or DNS record is created; create a CNAME from DomainName to the DistributionDomainName output yourself. Needs UseCustomDomain=true.'
+  EnableClientSideRoutes:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Routes for client-side JavaScript SDKs (clientsdk., clientstream. and events.launchdarkly.com)
+  EnableServerSideRoutes:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: Routes for server-side SDKs (sdk., stream. and events.launchdarkly.com). Never cached; the SDK key in the Authorization header is forwarded.
+  EnableObservabilityRoutes:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: Routes for the LaunchDarkly observability and session replay browser plugins (/v1/* and /observability). No cookies are forwarded.
+  StreamReadTimeout:
+    Type: Number
+    Default: 120
+    MinValue: 1
+    Description: Origin response timeout in seconds for the streaming origins. Must exceed LaunchDarkly's heartbeat interval. 120 is the most CloudFront allows without a quota increase.
   PriceClass:
     Type: String
     Default: PriceClass_100
@@ -33,16 +63,47 @@ Parameters:
     Default: ''
     Description: Optional ARN of a managed policy to set as the permissions boundary of the hosted zone lookup role. Leave empty for none.
 
+Rules:
+  SdkRoutes:
+    Assertions:
+      - Assert: !Or [!Equals [!Ref EnableClientSideRoutes, 'true'], !Equals [!Ref EnableServerSideRoutes, 'true']]
+        AssertDescription: Set EnableClientSideRoutes, EnableServerSideRoutes or both to true; the proxy needs SDK routes.
+  OwnCertificateNeedsDomain:
+    RuleCondition: !Not [!Equals [!Ref CertificateArn, '']]
+    Assertions:
+      - Assert: !And [!Equals [!Ref UseCustomDomain, 'true'], !Not [!Equals [!Ref DomainName, '']]]
+        AssertDescription: CertificateArn needs UseCustomDomain=true and the DomainName the certificate covers.
+
 Conditions:
   UseCustomDomain: !Equals [!Ref UseCustomDomain, 'true']
+  HasOwnCertificate: !Not [!Equals [!Ref CertificateArn, '']]
+  # Certificate, hosted zone lookup and DNS record are made only for a custom domain without CertificateArn.
+  ManageDns: !And [!Condition UseCustomDomain, !Not [!Condition HasOwnCertificate]]
+  ClientSide: !Equals [!Ref EnableClientSideRoutes, 'true']
+  ServerSide: !Equals [!Ref EnableServerSideRoutes, 'true']
+  Observability: !Equals [!Ref EnableObservabilityRoutes, 'true']
+  # Server-side and observability routes share one origin request policy.
+  AllHeadersPolicy: !Or [!Condition ServerSide, !Condition Observability]
   UseLogging: !Equals [!Ref EnableLogging, 'true']
   HasPermissionsBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, '']]
 
 Resources:
+  HostedZoneLookupLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: ManageDns
+    Properties:
+      RetentionInDays: 30
+      Tags:
+        - Key: created-by
+          Value: launchdarkly-cloudfront-proxy
+
   HostedZoneLookupRole:
     Type: AWS::IAM::Role
-    Condition: UseCustomDomain
+    Condition: ManageDns
     Properties:
+      Tags:
+        - Key: created-by
+          Value: launchdarkly-cloudfront-proxy
       PermissionsBoundary: !If [HasPermissionsBoundary, !Ref PermissionsBoundaryArn, !Ref 'AWS::NoValue']
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -51,8 +112,6 @@ Resources:
             Principal:
               Service: lambda.amazonaws.com
             Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
         - PolicyName: Route53Access
           PolicyDocument:
@@ -62,23 +121,115 @@ Resources:
                 Action:
                   - route53:ListHostedZones
                   - route53:GetHostedZone
+                  - route53:ListResourceRecordSets
+                  - acm:DescribeCertificate
+                  - acm:ListCertificates
+                  - ec2:DescribeRegions
                 Resource: '*'
+              # No logs:CreateLogGroup: the stack creates the log group, so deleting the stack deletes it.
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt HostedZoneLookupLogs.Arn
+              # Only certificate validation records for the proxy's domain, and only to delete them.
+              - Effect: Allow
+                Action: route53:ChangeResourceRecordSets
+                Resource: '*'
+                Condition:
+                  ForAllValues:StringLike:
+                    route53:ChangeResourceRecordSetsNormalizedRecordNames: !Sub '_*.${DomainName}'
+                  ForAllValues:StringEquals:
+                    route53:ChangeResourceRecordSetsRecordTypes: CNAME
+                    route53:ChangeResourceRecordSetsActions: DELETE
 
   HostedZoneLookupFunction:
     Type: AWS::Lambda::Function
-    Condition: UseCustomDomain
+    Condition: ManageDns
     Properties:
       FunctionName: !Sub '${AWS::StackName}-hosted-zone-lookup'
       Runtime: python3.13
       Handler: index.handler
       Role: !GetAtt HostedZoneLookupRole.Arn
-      Timeout: 30
+      Timeout: 180
+      LoggingConfig:
+        LogGroup: !Ref HostedZoneLookupLogs
+      Tags:
+        - Key: created-by
+          Value: launchdarkly-cloudfront-proxy
       Code:
         ZipFile: |
           import boto3
           import cfnresponse
-          
+
+          # Certificates can share a validation record, so the stack deletes only a record it created, and only
+          # when no other certificate needs it. If anything is uncertain, the record stays.
+          KEY_TYPES = ['RSA_1024', 'RSA_2048', 'RSA_3072', 'RSA_4096', 'EC_prime256v1', 'EC_secp384r1', 'EC_secp521r1']
+
+          def clean(name):
+              return name.rstrip('.').lower()
+
+          def existing_records(zone_id, domain):
+              """Names of the certificate validation records the domain already has."""
+              names = []
+              pages = boto3.client('route53').get_paginator('list_resource_record_sets')
+              for page in pages.paginate(HostedZoneId=zone_id, StartRecordName=domain):
+                  for r in page['ResourceRecordSets']:
+                      name = clean(r['Name'])
+                      if name != domain and not name.endswith('.' + domain):
+                          return names
+                      if r['Type'] == 'CNAME' and name.startswith('_'):
+                          names.append(name)
+              return names
+
+          def needed_by_another(domain, own_arn):
+              for region in boto3.client('ec2').describe_regions()['Regions']:
+                  acm = boto3.client('acm', region_name=region['RegionName'])
+                  for page in acm.get_paginator('list_certificates').paginate(Includes={'keyTypes': KEY_TYPES}):
+                      for c in page['CertificateSummaryList']:
+                          names = {clean(n) for n in [c['DomainName'], *c.get('SubjectAlternativeNameSummaries', [])]}
+                          covers = names & {domain, '*.' + domain} or c.get('HasAdditionalSubjectAlternativeNames')
+                          if covers and c['CertificateArn'] != own_arn:
+                              return True
+              return False
+
+          def delete_own_record(record_id):
+              owner, zone_id, name, value, domain, arn = record_id.split('|')
+              if owner != 'stack':
+                  return f"Left {name}: this stack did not create it"
+              if needed_by_another(domain, arn):
+                  return f"Left {name}: another certificate needs it"
+              r53 = boto3.client('route53')
+              found = r53.list_resource_record_sets(HostedZoneId=zone_id, StartRecordName=name, StartRecordType='CNAME', MaxItems='1')
+              for r in found['ResourceRecordSets']:
+                  values = [clean(v['Value']) for v in r.get('ResourceRecords', [])]
+                  if (clean(r['Name']), r['Type'], values) == (name, 'CNAME', [value]):
+                      r53.change_resource_record_sets(HostedZoneId=zone_id, ChangeBatch={'Changes': [{'Action': 'DELETE', 'ResourceRecordSet': r}]})
+                      return f"Deleted {name}"
+              return f"{name} is already gone, or was changed"
+
+          def validation_record(event, context):
+              """Remembers in the resource's ID whether this stack created the record. Never fails the stack."""
+              props = event['ResourceProperties']
+              record_id = event.get('PhysicalResourceId', 'unknown')
+              try:
+                  if event['RequestType'] == 'Delete':
+                      print(delete_own_record(record_id) if '|' in record_id else 'No record to delete')
+                  elif event.get('OldResourceProperties', {}).get('CertificateArn') != props['CertificateArn'] or '|' not in record_id:
+                      acm = boto3.client('acm', region_name='us-east-1')
+                      option = acm.describe_certificate(CertificateArn=props['CertificateArn'])['Certificate']['DomainValidationOptions'][0]
+                      name, value = clean(option['ResourceRecord']['Name']), clean(option['ResourceRecord']['Value'])
+                      before = props['ExistingRecords'].split(',')
+                      owner = 'other' if name in before or 'unknown' in before else 'stack'
+                      record_id = '|'.join([owner, props['HostedZoneId'], name, value, clean(props['DomainName']), props['CertificateArn']])
+              except Exception as e:
+                  print(f"Left the validation record: {e}")
+              cfnresponse.send(event, context, cfnresponse.SUCCESS, {
+                  'Owner': record_id.split('|')[0], 'CertificateArn': props['CertificateArn']}, record_id)
+
           def handler(event, context):
+              if 'CertificateArn' in event['ResourceProperties']:
+                  return validation_record(event, context)
               try:
                   if event['RequestType'] == 'Delete':
                       cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
@@ -89,6 +240,11 @@ Resources:
                   
                   labels = domain_name.split('.')
                   candidates = ['.'.join(labels[i:]) + '.' for i in range(len(labels)-1)]
+                  zone_name = event['ResourceProperties'].get('HostedZoneName', '').rstrip('.')
+                  if zone_name:
+                      if zone_name + '.' not in candidates:
+                          raise Exception(f"{domain_name} is not in hosted zone {zone_name}")
+                      candidates = [zone_name + '.']
                   
                   chosen = None
                   paginator = r53.get_paginator('list_hosted_zones')
@@ -110,25 +266,32 @@ Resources:
                       raise Exception(f"No matching PUBLIC hosted zone found for {domain_name} (candidates: {candidates})")
                   
                   zone_id = chosen['Id'].split('/')[-1]
+                  try:
+                      records = ','.join(existing_records(zone_id, clean(domain_name)))
+                  except Exception as e:
+                      print(f"Could not list the domain's records: {e}")
+                      records = 'unknown'
                   cfnresponse.send(event, context, cfnresponse.SUCCESS, {
+                      'ExistingRecords': records,
                       'HostedZoneId': zone_id,
                       'MatchedZoneName': chosen['Name']
                   })
               except Exception as e:
                   print(f"Error: {str(e)}")
-                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, str(e))
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, reason=str(e))
 
   HostedZoneLookup:
     Type: AWS::CloudFormation::CustomResource
-    Condition: UseCustomDomain
+    Condition: ManageDns
     Properties:
       ServiceToken: !GetAtt HostedZoneLookupFunction.Arn
       DomainName: !Ref DomainName
+      HostedZoneName: !Ref HostedZoneName
 
   # ACM Certificate with automatic DNS validation
   SSLCertificate:
     Type: AWS::CertificateManager::Certificate
-    Condition: UseCustomDomain
+    Condition: ManageDns
     Properties:
       DomainName: !Ref DomainName
       ValidationMethod: DNS
@@ -138,11 +301,25 @@ Resources:
       Tags:
         - Key: Name
           Value: !Sub '${AWS::StackName}-certificate'
-    DependsOn: HostedZoneLookup
+        - Key: created-by
+          Value: launchdarkly-cloudfront-proxy
+
+  # Deletes the certificate's DNS validation record with the stack, if the stack created it.
+  # CloudFormation creates that record but doesn't delete it.
+  ValidationRecord:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: ManageDns
+    Properties:
+      ServiceToken: !GetAtt HostedZoneLookupFunction.Arn
+      CertificateArn: !Ref SSLCertificate
+      DomainName: !Ref DomainName
+      HostedZoneId: !GetAtt HostedZoneLookup.HostedZoneId
+      ExistingRecords: !GetAtt HostedZoneLookup.ExistingRecords
 
   # CloudFront Response Headers Policy
   CfResponseHeadersPolicy:
     Type: AWS::CloudFront::ResponseHeadersPolicy
+    Condition: ClientSide
     Properties:
       ResponseHeadersPolicyConfig:
         Name: !Sub '${AWS::StackName}-LDClientsdkCORS'
@@ -153,28 +330,57 @@ Resources:
           AccessControlAllowMethods: { Items: ['GET','HEAD','POST','OPTIONS'] }
           AccessControlAllowOrigins: { Items: ['*'] }
           # Date is what LaunchDarkly's events endpoint exposes; the browser SDK reads it from event responses.
-          AccessControlExposeHeaders: { Items: ['ETag','Cache-Control','Content-Type','Date'] }
+          # It reads the X-LD headers from RDN responses.
+          AccessControlExposeHeaders: { Items: ['ETag','Cache-Control','Content-Type','Date','X-LD-FD-Fallback','X-LD-FD-Fallback-TTL','X-LD-EnvID'] }
           OriginOverride: true
 
   CfOriginRequestPolicy:
     Type: AWS::CloudFront::OriginRequestPolicy
+    Condition: ClientSide
     Properties:
       OriginRequestPolicyConfig:
         Name: !Sub '${AWS::StackName}-LDClientsdkOriginRequest'
-        Comment: Forward all query strings and key preflight headers
+        Comment: Forward all query strings, preflight headers and the X-LaunchDarkly-* headers
         CookiesConfig: { CookieBehavior: "none" }
         HeadersConfig:
           HeaderBehavior: "whitelist"
+          # The SDKs send the X-LaunchDarkly-* headers on every request: the browser SDK's user agent, the
+          # event schema version and payload ID LaunchDarkly uses to read and deduplicate event batches,
+          # and the wrapper, tags and instance ID. A policy lists at most 10 headers without a quota increase.
           Headers:
             - Origin
             - Access-Control-Request-Method
             - Access-Control-Request-Headers
             - User-Agent
+            - X-LaunchDarkly-User-Agent
+            - X-LaunchDarkly-Event-Schema
+            - X-LaunchDarkly-Payload-ID
+            - X-LaunchDarkly-Wrapper
+            - X-LaunchDarkly-Tags
+            - X-LaunchDarkly-Instance-Id
+        QueryStringsConfig: { QueryStringBehavior: "all" }
+
+  # Every viewer header except Host (so Authorization, User-Agent and every X-LaunchDarkly-* header), all
+  # query strings, and no cookies. Used by the server-side and observability routes. Replaces
+  # Managed-AllViewerExceptHostHeader, which forwards all cookies.
+  CfAllHeadersNoCookiesPolicy:
+    Type: AWS::CloudFront::OriginRequestPolicy
+    Condition: AllHeadersPolicy
+    Properties:
+      OriginRequestPolicyConfig:
+        Name: !Sub '${AWS::StackName}-LDAllHeadersNoCookies'
+        Comment: Forward all viewer headers except Host and all query strings, but no cookies
+        CookiesConfig: { CookieBehavior: "none" }
+        HeadersConfig:
+          HeaderBehavior: "allExcept"
+          Headers:
+            - Host
         QueryStringsConfig: { QueryStringBehavior: "all" }
 
   # CloudFront Cache Policy - Standard
   CfCachePolicy:
     Type: AWS::CloudFront::CachePolicy
+    Condition: ClientSide
     Properties:
       CachePolicyConfig:
         Name: !Sub '${AWS::StackName}-LDClientsdkCache'
@@ -193,8 +399,27 @@ Resources:
           QueryStringsConfig:
             QueryStringBehavior: "all"
 
+  # Like CfNoCachePolicy, but compressed.
+  CfPollingCachePolicy:
+    Type: AWS::CloudFront::CachePolicy
+    Condition: ClientSide
+    Properties:
+      CachePolicyConfig:
+        Name: !Sub '${AWS::StackName}-LDPollingNoCache'
+        DefaultTTL: 0
+        MaxTTL: 1
+        MinTTL: 0
+        Comment: No caching for RDN polling endpoints, with compression
+        ParametersInCacheKeyAndForwardedToOrigin:
+          EnableAcceptEncodingBrotli: true
+          EnableAcceptEncodingGzip: true
+          CookiesConfig: { CookieBehavior: "none" }
+          HeadersConfig: { HeaderBehavior: "none" }
+          QueryStringsConfig: { QueryStringBehavior: "all" }
+
   CfNoCachePolicy:
     Type: AWS::CloudFront::CachePolicy
+    Condition: ClientSide
     Properties:
       CachePolicyConfig:
         Name: !Sub '${AWS::StackName}-LDStreamingNoCache'
@@ -213,6 +438,7 @@ Resources:
   # proxy under /observability and the prefix is stripped before it reaches the origin.
   CfObservabilityPathRewrite:
     Type: AWS::CloudFront::Function
+    Condition: Observability
     Properties:
       # Function names are limited to 64 characters, so use the stack's ID rather than its name.
       Name: !Sub
@@ -232,9 +458,12 @@ Resources:
   CfDistribution:
     Type: AWS::CloudFront::Distribution
     Properties:
+      Tags:
+        - Key: created-by
+          Value: launchdarkly-cloudfront-proxy
       DistributionConfig:
         Enabled: true
-        Comment: !Sub '${AWS::StackName} - LaunchDarkly client SDK and events proxy'
+        Comment: !Sub '${AWS::StackName} - LaunchDarkly SDK and events proxy'
         Aliases: !If [UseCustomDomain, [!Ref DomainName], []]
         DefaultRootObject: ''
         PriceClass: !Ref PriceClass
@@ -254,18 +483,20 @@ Resources:
             CustomOriginConfig:
               OriginProtocolPolicy: https-only
               OriginSSLProtocols: ['TLSv1.2']
+          # SSE streams are idle between heartbeats, and the 30s default drops them. 120s is the most
+          # CloudFront allows without a quota increase; LaunchDarkly's heartbeat must arrive inside it.
           - Id: LDClientStreamOrigin
             DomainName: clientstream.launchdarkly.com
             CustomOriginConfig:
               OriginProtocolPolicy: https-only
               OriginSSLProtocols: ['TLSv1.2']
-              # SSE streams are idle between heartbeats; the 30s default drops them. 120s is the max without an AWS quota increase.
-              OriginReadTimeout: 120
-          - Id: LDAppOrigin
-            DomainName: app.launchdarkly.com
+              OriginReadTimeout: !Ref StreamReadTimeout
+          - Id: LDStreamOrigin
+            DomainName: stream.launchdarkly.com
             CustomOriginConfig:
               OriginProtocolPolicy: https-only
               OriginSSLProtocols: ['TLSv1.2']
+              OriginReadTimeout: !Ref StreamReadTimeout
           - Id: LDObservabilityOtelOrigin
             DomainName: otel.observability.app.launchdarkly.com
             CustomOriginConfig:
@@ -276,122 +507,298 @@ Resources:
             CustomOriginConfig:
               OriginProtocolPolicy: https-only
               OriginSSLProtocols: ['TLSv1.2']
-        DefaultCacheBehavior:
-          TargetOriginId: LDClientSdkOrigin
-          ViewerProtocolPolicy: redirect-to-https
-          AllowedMethods: ['GET','HEAD','OPTIONS']
-          CachedMethods: ['GET','HEAD','OPTIONS']
-          CachePolicyId: !Ref CfCachePolicy
-          OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-          ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-          Compress: true
+        # Unmatched paths go to clientsdk.launchdarkly.com as before, or with client-side routes off, to
+        # sdk.launchdarkly.com as a server-side request, so a server-side path this template lacks still works.
+        DefaultCacheBehavior: !If
+          - ClientSide
+          - TargetOriginId: LDClientSdkOrigin
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: ['GET','HEAD','OPTIONS']
+            CachedMethods: ['GET','HEAD','OPTIONS']
+            CachePolicyId: !Ref CfCachePolicy
+            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+            Compress: true
+          - TargetOriginId: LDSdkOrigin
+            ViewerProtocolPolicy: redirect-to-https
+            AllowedMethods: ['GET','HEAD','OPTIONS']
+            CachedMethods: ['GET','HEAD']
+            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+            OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+            Compress: false
         CacheBehaviors:
           # Observability and session replay. Both origins answer CORS themselves (otel echoes the Origin
-          # and allows credentials), so no response headers policy overrides them, and every viewer
-          # header except Host is forwarded. Managed policies: CachingDisabled, AllViewerExceptHostHeader.
-          - PathPattern: "/v1/*"
-            TargetOriginId: LDObservabilityOtelOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
-            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
-            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
-            Compress: false
-          - PathPattern: "/observability*"
-            TargetOriginId: LDObservabilityPubOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
-            CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
-            OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac
-            Compress: false
-            FunctionAssociations:
-              - EventType: viewer-request
-                FunctionARN: !GetAtt CfObservabilityPathRewrite.FunctionMetadata.FunctionARN
-          - PathPattern: "/stream/eval/*"
-            TargetOriginId: LDClientStreamOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['GET','HEAD','OPTIONS']
-            CachedMethods: ['HEAD','GET']
-            CachePolicyId: !Ref CfNoCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: false
-          - PathPattern: "/sdk/eval/users/*"
-            TargetOriginId: LDClientSdkOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
-            CachedMethods: ['GET','HEAD','OPTIONS']
-            CachePolicyId: !Ref CfCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: true
-          - PathPattern: "/eval/*"
-            TargetOriginId: LDClientStreamOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['GET','HEAD','OPTIONS']
-            CachedMethods: ['HEAD','GET']
-            CachePolicyId: !Ref CfNoCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: false
-          - PathPattern: "/sdk/evalx/*"
-            TargetOriginId: LDAppOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
-            CachedMethods: ['GET','HEAD','OPTIONS']
-            CachePolicyId: !Ref CfCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: true
-          - PathPattern: "/events/*"
-            TargetOriginId: LDEventsOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
-            CachedMethods: ['GET','HEAD','OPTIONS']
-            CachePolicyId: !Ref CfCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: true
-          - PathPattern: "/goals/*"
-            TargetOriginId: LDClientSdkOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
-            CachedMethods: ['GET','HEAD','OPTIONS']
-            CachePolicyId: !Ref CfCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: true
-          - PathPattern: "/sdk/*"
-            TargetOriginId: LDAppOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
-            CachedMethods: ['GET','HEAD','OPTIONS']
-            CachePolicyId: !Ref CfCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: true
-          - PathPattern: "/stream/*"
-            TargetOriginId: LDClientStreamOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['GET','HEAD','OPTIONS']
-            CachedMethods: ['HEAD','GET']
-            CachePolicyId: !Ref CfNoCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: false
-          - PathPattern: "/clientstream/*"
-            TargetOriginId: LDClientStreamOrigin
-            ViewerProtocolPolicy: redirect-to-https
-            AllowedMethods: ['GET','HEAD','OPTIONS']
-            CachedMethods: ['HEAD','GET']
-            CachePolicyId: !Ref CfNoCachePolicy
-            OriginRequestPolicyId: !Ref CfOriginRequestPolicy
-            ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
-            Compress: false
+          # and allows credentials), so no response headers policy overrides them. Every viewer header except
+          # Host is forwarded, but no cookies. Managed cache policy: CachingDisabled.
+          - !If
+            - Observability
+            - PathPattern: "/v1/*"
+              TargetOriginId: LDObservabilityOtelOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - Observability
+            - PathPattern: "/observability*"
+              TargetOriginId: LDObservabilityPubOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+              FunctionAssociations:
+                - EventType: viewer-request
+                  FunctionARN: !GetAtt CfObservabilityPathRewrite.FunctionMetadata.FunctionARN
+            - !Ref AWS::NoValue
+          # Server-side SDKs, before the client-side /sdk/* route, which would otherwise take /sdk/latest-all
+          # and /sdk/stream. The SDK key is in Authorization, so nothing is cached (managed CachingDisabled) and
+          # every viewer header except Host is forwarded. Polling: /sdk/latest-* (latest-all, and the older
+          # latest-flags and latest-segments), FDv2 /sdk/poll, the PHP SDK's /sdk/flags and /sdk/segments.
+          # Streaming: FDv2 /sdk/stream, /all, the older /flags. Events: /bulk, /diagnostic.
+          - !If
+            - ServerSide
+            - PathPattern: "/sdk/latest-*"
+              TargetOriginId: LDSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ServerSide
+            - PathPattern: "/sdk/poll"
+              TargetOriginId: LDSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ServerSide
+            - PathPattern: "/sdk/flags*"
+              TargetOriginId: LDSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ServerSide
+            - PathPattern: "/sdk/segments*"
+              TargetOriginId: LDSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ServerSide
+            - PathPattern: "/sdk/stream"
+              TargetOriginId: LDStreamOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ServerSide
+            - PathPattern: "/all"
+              TargetOriginId: LDStreamOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ServerSide
+            - PathPattern: "/flags"
+              TargetOriginId: LDStreamOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ServerSide
+            - PathPattern: "/bulk"
+              TargetOriginId: LDEventsOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ServerSide
+            - PathPattern: "/diagnostic"
+              TargetOriginId: LDEventsOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad
+              OriginRequestPolicyId: !Ref CfAllHeadersNoCookiesPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          # Client-side JavaScript SDKs. The Runtime Delivery Network (RDN, FDv2), which SDKs opt in to, uses
+          # /sdk/poll/eval* and /sdk/stream/eval* (GET and POST).
+          - !If
+            - ClientSide
+            - PathPattern: "/stream/eval/*"
+              TargetOriginId: LDClientStreamOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: !Ref CfNoCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/sdk/poll/eval*"
+              TargetOriginId: LDClientSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: !Ref CfPollingCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: true
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/sdk/stream/eval*"
+              TargetOriginId: LDClientStreamOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: !Ref CfNoCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/sdk/eval/users/*"
+              TargetOriginId: LDClientSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD','OPTIONS']
+              CachePolicyId: !Ref CfCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: true
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/eval/*"
+              TargetOriginId: LDClientStreamOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: !Ref CfNoCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/sdk/evalx/*"
+              TargetOriginId: LDClientSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD','OPTIONS']
+              CachePolicyId: !Ref CfCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: true
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/events/*"
+              TargetOriginId: LDEventsOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD','OPTIONS']
+              CachePolicyId: !Ref CfCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: true
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/goals/*"
+              TargetOriginId: LDClientSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD','OPTIONS']
+              CachePolicyId: !Ref CfCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: true
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/sdk/*"
+              TargetOriginId: LDClientSdkOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['DELETE','GET','HEAD','OPTIONS','PATCH','POST','PUT']
+              CachedMethods: ['GET','HEAD','OPTIONS']
+              CachePolicyId: !Ref CfCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: true
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/stream/*"
+              TargetOriginId: LDClientStreamOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: !Ref CfNoCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: false
+            - !Ref AWS::NoValue
+          - !If
+            - ClientSide
+            - PathPattern: "/clientstream/*"
+              TargetOriginId: LDClientStreamOrigin
+              ViewerProtocolPolicy: redirect-to-https
+              AllowedMethods: ['GET','HEAD','OPTIONS']
+              CachedMethods: ['GET','HEAD']
+              CachePolicyId: !Ref CfNoCachePolicy
+              OriginRequestPolicyId: !Ref CfOriginRequestPolicy
+              ResponseHeadersPolicyId: !Ref CfResponseHeadersPolicy
+              Compress: false
+            - !Ref AWS::NoValue
         HttpVersion: http2
         IPV6Enabled: true
         ViewerCertificate: !If
           - UseCustomDomain
-          - AcmCertificateArn: !Ref SSLCertificate
+          # From ValidationRecord, so that record is only deleted after the distribution is.
+          - AcmCertificateArn: !If [HasOwnCertificate, !Ref CertificateArn, !GetAtt ValidationRecord.CertificateArn]
             SslSupportMethod: sni-only
             MinimumProtocolVersion: TLSv1.2_2021
           - CloudFrontDefaultCertificate: true
@@ -405,7 +812,7 @@ Resources:
 
   DNSRecord:
     Type: AWS::Route53::RecordSet
-    Condition: UseCustomDomain
+    Condition: ManageDns
     Properties:
       HostedZoneId: !GetAtt HostedZoneLookup.HostedZoneId
       Name: !Ref DomainName
@@ -428,12 +835,20 @@ Outputs:
     Description: Your custom domain name
   CertificateArn:
     Condition: UseCustomDomain
-    Value: !Ref SSLCertificate
-    Description: ACM certificate ARN
+    Value: !If [HasOwnCertificate, !Ref CertificateArn, !Ref SSLCertificate]
+    Description: ACM certificate ARN, the one created or CertificateArn
+  DnsRecord:
+    Condition: HasOwnCertificate
+    Value: !Sub '${DomainName} CNAME ${CfDistribution.DomainName}'
+    Description: The DNS record to create at your DNS provider
   HostedZoneId:
-    Condition: UseCustomDomain
+    Condition: ManageDns
     Value: !GetAtt HostedZoneLookup.HostedZoneId
     Description: Route 53 hosted zone ID used
+  ValidationRecordOwner:
+    Condition: ManageDns
+    Value: !GetAtt ValidationRecord.Owner
+    Description: "'stack' if this stack created the certificate validation record and deletes it. Otherwise it is left in Route 53."
   ProxyURL:
     Value: !If
       - UseCustomDomain

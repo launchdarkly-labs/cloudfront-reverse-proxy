@@ -94,11 +94,35 @@
     {
       "Sid": "LookupFunctionLogs",
       "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "logs:ListTagsForResource",
+        "logs:GetDataProtectionPolicy",
+        "logs:DescribeIndexPolicies"
+      ],
+      "Resource": "arn:aws:logs:us-east-1:ACCOUNT_ID:log-group:PROXY_NAME-HostedZoneLookupLogs-*"
+    },
+    {
+      "Sid": "LookupFunctionLogsBefore120",
+      "Effect": "Allow",
       "Action": "logs:DeleteLogGroup",
       "Resource": [
         "arn:aws:logs:us-east-1:ACCOUNT_ID:log-group:/aws/lambda/PROXY_NAME-hosted-zone-lookup",
         "arn:aws:logs:us-east-1:ACCOUNT_ID:log-group:/aws/lambda/PROXY_NAME-hosted-zone-lookup:*"
       ]
+    },
+    {
+      "Sid": "FindLogGroups",
+      "Effect": "Allow",
+      "Action": [
+        "logs:DescribeLogGroups",
+        "logs:DescribeResourcePolicies"
+      ],
+      "Resource": "*"
     }
   ]
 }

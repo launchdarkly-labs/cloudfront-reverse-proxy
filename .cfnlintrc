@@ -1,0 +1,7 @@
+# cfn-lint settings, used by `cfn-lint` with no arguments and by the Terraform checks workflow.
+templates:
+  - infrastructure/templates/cloudformation/*.yaml
+ignore_checks:
+  # DomainName defaults to '' (the CloudFront domain) and is only used when UseCustomDomain is true, so
+  # its empty default doesn't match the domain pattern.
+  - W1030

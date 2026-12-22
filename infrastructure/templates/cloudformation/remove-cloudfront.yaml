@@ -1,40 +1,35 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: 'Comprehensive cleanup template - deletes CloudFormation stack, DNS records, and certificates (v1.1.0)'
+Description: 'Cleanup template - deletes the LaunchDarkly CloudFront proxy stack and only the resources it created (v1.2.0)'
 
 Metadata:
-  Version: '1.1.0'
-  LastUpdated: '2026-10-21'
+  Version: '1.2.0'
+  LastUpdated: '2026-12-22'
   Author: 'AWS CloudFront Proxy for LaunchDarkly'
 
 Parameters:
   StackNameToDelete:
     Type: String
     Default: 'ld-cloudfront-proxy'
-    Description: 'Name of the CloudFront stack to delete'
-  DomainName:
-    Type: String
-    Default: ''
-    Description: 'Custom domain to cleanup DNS and certificate (e.g., flags.example.com). Leave empty to skip DNS/cert cleanup.'
-  CleanupDNS:
-    Type: String
-    Default: 'true'
-    AllowedValues: ['true', 'false']
-    Description: 'Whether to cleanup Route 53 DNS records for the domain'
-  CleanupCertificate:
-    Type: String
-    Default: 'true'
-    AllowedValues: ['true', 'false']  
-    Description: 'Whether to cleanup ACM certificates for the domain'
-
-Conditions:
-  HasDomainName: !Not [!Equals [!Ref DomainName, '']]
-  ShouldCleanupDNS: !And [!Condition HasDomainName, !Equals [!Ref CleanupDNS, 'true']]
-  ShouldCleanupCertificate: !And [!Condition HasDomainName, !Equals [!Ref CleanupCertificate, 'true']]
+    Description: 'Name of the CloudFront proxy stack to delete'
 
 Resources:
+  # The function deletes nothing itself. It deletes the proxy stack, and CloudFormation deletes what that
+  # stack created. Never look resources up by name, domain or record type to delete them: they may
+  # belong to something else.
+  CleanupLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      RetentionInDays: 30
+      Tags:
+        - Key: created-by
+          Value: launchdarkly-cloudfront-proxy
+
   CleanupLambdaRole:
     Type: AWS::IAM::Role
     Properties:
+      Tags:
+        - Key: created-by
+          Value: launchdarkly-cloudfront-proxy
       RoleName: !Sub '${AWS::StackName}-cleanup-role'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
@@ -43,10 +38,8 @@ Resources:
             Principal:
               Service: lambda.amazonaws.com
             Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
       Policies:
-        - PolicyName: ComprehensiveCleanupPolicy
+        - PolicyName: DeleteProxyStack
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
@@ -54,29 +47,74 @@ Resources:
                 Action:
                   - cloudformation:DeleteStack
                   - cloudformation:DescribeStacks
-                  - cloudformation:DescribeStackEvents
-                  - cloudformation:DescribeStackResources
                 Resource: !Sub 'arn:aws:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${StackNameToDelete}/*'
+              # No logs:CreateLogGroup: this stack creates the log group, so deleting this stack deletes it.
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt CleanupLogs.Arn
+              - Effect: Allow
+                Action: acm:DescribeCertificate
+                Resource: '*'
+              # CloudFormation deletes the stack's resources with this role's permissions. The condition
+              # means only CloudFormation can use them, not the function.
               - Effect: Allow
                 Action:
                   - cloudfront:GetDistribution
                   - cloudfront:GetDistributionConfig
                   - cloudfront:UpdateDistribution
                   - cloudfront:DeleteDistribution
-                Resource: '*'
-              - Effect: Allow
-                Action:
-                  - route53:ListHostedZones
+                  - cloudfront:GetCachePolicy
+                  - cloudfront:DeleteCachePolicy
+                  - cloudfront:GetOriginRequestPolicy
+                  - cloudfront:DeleteOriginRequestPolicy
+                  - cloudfront:GetResponseHeadersPolicy
+                  - cloudfront:DeleteResponseHeadersPolicy
+                  - cloudfront:DescribeFunction
+                  - cloudfront:GetFunction
+                  - cloudfront:DeleteFunction
+                  - acm:DeleteCertificate
+                  - route53:GetHostedZone
                   - route53:ListResourceRecordSets
                   - route53:ChangeResourceRecordSets
                   - route53:GetChange
                 Resource: '*'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: cloudformation.amazonaws.com
               - Effect: Allow
                 Action:
-                  - acm:ListCertificates
-                  - acm:DescribeCertificate
-                  - acm:DeleteCertificate
+                  - lambda:GetFunction
+                  - lambda:InvokeFunction
+                  - lambda:DeleteFunction
+                Resource: !Sub 'arn:aws:lambda:${AWS::Region}:${AWS::AccountId}:function:${StackNameToDelete}-hosted-zone-lookup'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: cloudformation.amazonaws.com
+              - Effect: Allow
+                Action:
+                  - iam:GetRole
+                  - iam:GetRolePolicy
+                  - iam:DeleteRolePolicy
+                  - iam:DetachRolePolicy
+                  - iam:DeleteRole
+                Resource: !Sub 'arn:aws:iam::${AWS::AccountId}:role/${StackNameToDelete}-HostedZoneLookupRole-*'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: cloudformation.amazonaws.com
+              - Effect: Allow
+                Action: logs:DescribeLogGroups
                 Resource: '*'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: cloudformation.amazonaws.com
+              - Effect: Allow
+                Action: logs:DeleteLogGroup
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:${StackNameToDelete}-HostedZoneLookupLogs-*'
+                Condition:
+                  ForAnyValue:StringEquals:
+                    aws:CalledVia: cloudformation.amazonaws.com
 
   CleanupLambdaFunction:
     Type: AWS::Lambda::Function
@@ -85,208 +123,75 @@ Resources:
       Runtime: python3.13
       Handler: index.lambda_handler
       Role: !GetAtt CleanupLambdaRole.Arn
-      Timeout: 900  # 15 minutes
+      Timeout: 60
+      LoggingConfig:
+        LogGroup: !Ref CleanupLogs
+      Tags:
+        - Key: created-by
+          Value: launchdarkly-cloudfront-proxy
       Code:
         ZipFile: |
           import boto3
-          import json
-          import time
           import cfnresponse
 
-          def cleanup_route53_records(domain_name):
-              """Delete Route 53 A records and ACM validation CNAME records for the domain"""
-              route53 = boto3.client('route53')
-              
-              root_domain = '.'.join(domain_name.split('.')[-2:]) + '.'
-              print(f"Looking for hosted zone: {root_domain}")
-              
-              paginator = route53.get_paginator('list_hosted_zones')
-              hosted_zone_id = None
-              
-              for page in paginator.paginate():
-                  for zone in page['HostedZones']:
-                      print(f"Checking zone: {zone['Name']} against {root_domain}")
-                      if zone['Name'] == root_domain:
-                          hosted_zone_id = zone['Id'].replace('/hostedzone/', '')
-                          print(f"Found matching hosted zone: {hosted_zone_id}")
-                          break
-              
-              if not hosted_zone_id:
-                  print(f"No hosted zone found for {root_domain}")
-                  return
-              
-              paginator = route53.get_paginator('list_resource_record_sets')
-              all_records = []
-              
-              for page in paginator.paginate(HostedZoneId=hosted_zone_id):
-                  all_records.extend(page['ResourceRecordSets'])
-              
-              print(f"Found {len(all_records)} total records in zone")
-              
-              records_to_delete = []
-              
-              for record in all_records:
-                  record_name = record['Name'].rstrip('.')
-                  record_type = record['Type']
-                  print(f"Checking record: {record_name} (type: {record_type})")
-                  
-                  if record_name == domain_name and record_type == 'A':
-                      records_to_delete.append(('A', record))
-                      print(f"Found A record to delete: {domain_name}")
-                  
-                  elif record_type == 'CNAME' and record_name.startswith('_'):
-                      is_acm_validation = False
-                      
-                      if domain_name in record_name:
-                          is_acm_validation = True
-                      elif record.get('ResourceRecords'):
-                          for rr in record['ResourceRecords']:
-                              if '.acm-validations.aws.' in rr.get('Value', ''):
-                                  is_acm_validation = True
-                                  break
-                      
-                      if is_acm_validation:
-                          records_to_delete.append(('CNAME', record))
-                          print(f"Found ACM validation CNAME to delete: {record_name}")
-              
-              print(f"Total records to delete: {len(records_to_delete)}")
-              
-              if records_to_delete:
-                  changes = []
-                  for record_type, record in records_to_delete:
-                      changes.append({
-                          'Action': 'DELETE',
-                          'ResourceRecordSet': record
-                      })
-                  
-                  if changes:
-                      change_batch = {'Changes': changes}
-                      
-                      response = route53.change_resource_record_sets(
-                          HostedZoneId=hosted_zone_id,
-                          ChangeBatch=change_batch
-                      )
-                      
-                      print(f"Route 53 records deletion initiated: {response['ChangeInfo']['Id']}")
-                      print(f"Deleted {len(changes)} DNS records for {domain_name}")
-              else:
-                  print(f"No DNS records found to delete for {domain_name}")
+          PROXY_DESCRIPTION = 'CloudFront proxy for LaunchDarkly'
 
-          def cleanup_acm_certificates(domain_name):
-              """Delete ACM certificates for the domain"""
-              acm = boto3.client('acm', region_name='us-east-1')  # CloudFront requires certificates in us-east-1
-              
-              paginator = acm.get_paginator('list_certificates')
-              
-              for page in paginator.paginate():
-                  for cert in page['CertificateSummaryList']:
-                      if cert['DomainName'] == domain_name:
-                          print(f"Deleting ACM certificate: {cert['CertificateArn']}")
-                          
-                          try:
-                              acm.delete_certificate(CertificateArn=cert['CertificateArn'])
-                              print(f"ACM certificate deleted: {cert['CertificateArn']}")
-                          except acm.exceptions.ResourceInUseException:
-                              print(f"Certificate still in use, will be cleaned up after CloudFront deletion: {cert['CertificateArn']}")
-                          except Exception as e:
-                              print(f"Error deleting certificate {cert['CertificateArn']}: {str(e)}")
+          def validation_records(certificate_arn):
+              """The certificate's DNS validation records."""
+              acm = boto3.client('acm', region_name='us-east-1')
+              certificate = acm.describe_certificate(CertificateArn=certificate_arn)['Certificate']
+              options = certificate.get('DomainValidationOptions', [])
+              return [o['ResourceRecord']['Name'] for o in options if 'ResourceRecord' in o]
+
+          def delete_proxy_stack(stack_name):
+              cloudformation = boto3.client('cloudformation')
+              try:
+                  stack = cloudformation.describe_stacks(StackName=stack_name)['Stacks'][0]
+              except cloudformation.exceptions.ClientError as e:
+                  if 'does not exist' in str(e):
+                      return f"Stack {stack_name} does not exist. Nothing was deleted."
+                  raise
+              if not stack.get('Description', '').startswith(PROXY_DESCRIPTION):
+                  raise Exception(f"{stack_name} is not a LaunchDarkly CloudFront proxy stack. Nothing was deleted.")
+
+              message = f"Deleting stack {stack_name} and the resources it created."
+              outputs = {o['OutputKey']: o['OutputValue'] for o in stack.get('Outputs', [])}
+              if outputs.get('ValidationRecordOwner') == 'stack':
+                  message += (" That includes the certificate validation record, unless another certificate"
+                              " needs it.")
+              elif 'CertificateArn' in outputs:
+                  try:
+                      names = ', '.join(validation_records(outputs['CertificateArn']))
+                  except Exception as e:
+                      print(f"Could not read the certificate: {e}")
+                      names = 'see the certificate in ACM'
+                  message += (f" The certificate validation record is left in Route 53 ({names}), because it isn't"
+                              " certain this stack created it. Delete it yourself if no certificate needs it.")
+              cloudformation.delete_stack(StackName=stack['StackId'])
+              return message
 
           def lambda_handler(event, context):
-              print(f"Event: {json.dumps(event)}")
-              
-              cf_client = boto3.client('cloudformation')
-              stack_name = event['ResourceProperties']['StackName']
-              domain_name = event['ResourceProperties'].get('DomainName', '')
-              cleanup_dns = event['ResourceProperties'].get('CleanupDNS', 'false') == 'true'
-              cleanup_cert = event['ResourceProperties'].get('CleanupCertificate', 'false') == 'true'
-              
-              cleanup_messages = []
-              
               try:
+                  message = 'No action required'
                   if event['RequestType'] == 'Create':
-                      print(f"Starting comprehensive cleanup...")
-                      
-                      # Step 1: Cleanup DNS records (if requested)
-                      if domain_name and cleanup_dns:
-                          try:
-                              cleanup_route53_records(domain_name)
-                              cleanup_messages.append(f"DNS cleanup initiated for {domain_name}")
-                          except Exception as e:
-                              print(f"DNS cleanup error: {str(e)}")
-                              cleanup_messages.append(f"DNS cleanup failed: {str(e)}")
-                      
-                      # Step 2: Delete CloudFormation stack
-                      try:
-                          cf_client.describe_stacks(StackName=stack_name)
-                          print(f"Stack {stack_name} exists, proceeding with deletion")
-                          
-                          cf_client.delete_stack(StackName=stack_name)
-                          print(f"Stack deletion initiated: {stack_name}")
-                          cleanup_messages.append(f"CloudFormation stack {stack_name} deletion initiated")
-                          
-                      except cf_client.exceptions.ClientError as e:
-                          if 'does not exist' in str(e):
-                              print(f"Stack {stack_name} does not exist")
-                              cleanup_messages.append(f"Stack {stack_name} does not exist")
-                          else:
-                              raise e
-                      
-                      # Step 3: Cleanup ACM certificates (if requested)
-                      # Note: Do this after stack deletion is initiated to avoid conflicts
-                      if domain_name and cleanup_cert:
-                          try:
-                              # Wait a moment for stack deletion to start
-                              time.sleep(10)
-                              cleanup_acm_certificates(domain_name)
-                              cleanup_messages.append(f"Certificate cleanup initiated for {domain_name}")
-                          except Exception as e:
-                              print(f"Certificate cleanup error: {str(e)}")
-                              cleanup_messages.append(f"Certificate cleanup failed: {str(e)}")
-                      
-                      message = "; ".join(cleanup_messages)
-                      cfnresponse.send(event, context, cfnresponse.SUCCESS, {"Message": message})
-                  
-                  elif event['RequestType'] == 'Delete':
-                      print("Cleanup stack is being deleted")
-                      cfnresponse.send(event, context, cfnresponse.SUCCESS, {"Message": "Cleanup completed"})
-                  
-                  else:
-                      cfnresponse.send(event, context, cfnresponse.SUCCESS, {"Message": "No action required"})
-                      
+                      message = delete_proxy_stack(event['ResourceProperties']['StackName'])
+                  print(message)
+                  cfnresponse.send(event, context, cfnresponse.SUCCESS, {'Message': message})
               except Exception as e:
-                  print(f"Error: {str(e)}")
-                  cfnresponse.send(event, context, cfnresponse.FAILED, {"Message": str(e)})
+                  print(f"Error: {e}")
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, reason=str(e))
 
   TriggerCleanup:
     Type: AWS::CloudFormation::CustomResource
     Properties:
       ServiceToken: !GetAtt CleanupLambdaFunction.Arn
       StackName: !Ref StackNameToDelete
-      DomainName: !Ref DomainName
-      CleanupDNS: !Ref CleanupDNS
-      CleanupCertificate: !Ref CleanupCertificate
 
 Outputs:
   CleanupStatus:
     Value: !GetAtt TriggerCleanup.Message
-    Description: 'Status of the comprehensive cleanup operation'
-  
-  DomainCleaned:
-    Condition: HasDomainName
-    Value: !Ref DomainName
-    Description: 'Domain that was cleaned up'
-  
-  CleanupSummary:
-    Value: !Sub |
-      Cleanup initiated for stack: ${StackNameToDelete}
-      Domain: ${DomainName}
-      DNS Cleanup: ${CleanupDNS}
-      Certificate Cleanup: ${CleanupCertificate}
-    Description: 'Summary of cleanup configuration'
-  
+    Description: 'What is being deleted, and what is left for you to check'
+
   Instructions:
-    Value: !If
-      - HasDomainName
-      - 'Comprehensive cleanup initiated including DNS and certificates. Check CloudFormation console to monitor progress. The cleanup will take 15-20 minutes to complete.'
-      - 'Stack deletion initiated. Check CloudFormation console to monitor progress. The CloudFront stack deletion will take 15-20 minutes to complete.'
+    Value: 'Deleting the proxy stack takes 15-20 minutes. Keep this cleanup stack until it finishes, because the deletion uses its permissions. Then delete this stack.'
     Description: 'Next steps'

@@ -134,17 +134,18 @@ aws cloudformation delete-stack --stack-name test-ld-cloudfront-proxy
 
 #### Terraform Integration Test in GitHub Actions
 
-`.github/workflows/terraform.yml` runs the offline Terraform checks on every pull request. `.github/workflows/terraform-integration.yml` deploys the module to AWS, checks every route, destroys everything, and fails if anything tagged with its run ID or any DNS record for the test domain is left. Start it from the Actions tab (**Terraform integration test** > **Run workflow**) before merging changes to the proxy. The release doesn't run it.
+`.github/workflows/terraform.yml` runs the offline checks on every pull request: Terraform fmt, validate, tests, tflint, Trivy and the docs tables, cfn-lint on the CloudFormation templates, and `.github/scripts/check-template-sync.py`, which fails if the template and the module route differently. `.github/workflows/terraform-integration.yml` deploys the module to AWS, checks every route, destroys everything, and fails if anything tagged with its run ID or any DNS record for the test domain is left. Start it from the Actions tab (**Terraform integration test** > **Run workflow**) before merging changes to the proxy. The release doesn't run it.
 
-It runs in a GitHub environment named `integration`, which needs three secrets:
+It runs in a GitHub environment named `integration`, which needs four secrets:
 
 | Secret | Value |
 |---|---|
 | `AWS_INTEGRATION_ROLE_ARN` | IAM role the environment can assume through GitHub OIDC |
 | `TEST_DOMAIN_NAME` | Domain to deploy to, such as `proxy-ci.my-company-domain.com`, in a public Route 53 hosted zone |
 | `LD_CLIENT_SIDE_ID` | LaunchDarkly client-side ID |
+| `LD_SDK_KEY` | LaunchDarkly server-side SDK key for the same environment, for the server-side routes |
 
-All three are secrets so GitHub masks them wherever they appear in the workflow logs. That keeps the test domain out of the logs, but not out of public view: ACM certificates are published in Certificate Transparency logs, and the DNS records resolve while a run is deploying.
+All four are secrets so GitHub masks them wherever they appear in the workflow logs. That keeps the test domain out of the logs, but not out of public view: ACM certificates are published in Certificate Transparency logs, and the DNS records resolve while a run is deploying.
 
 Create the role from the policies in `.github/iam`, replacing `ACCOUNT_ID`, `HOSTED_ZONE_ID` and `TEST_DOMAIN_NAME`. The trust policy only accepts jobs in this repository's `integration` environment that run from `main`, so a pull request or another branch can't use it. The permissions policy only allows DNS changes to the test domain and its certificate validation record, and certificates for the test domain:
 

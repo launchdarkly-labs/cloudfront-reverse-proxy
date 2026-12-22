@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LaunchDarkly reverse proxy setup</title>
+  <meta name="description" content="Generate the configuration for a reverse proxy that serves LaunchDarkly client-side SDK traffic from your own domain.">
+  <link rel="icon" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&family=Sora:wght@700&display=swap">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <img src="logo.svg" alt="LaunchDarkly" width="200">
+    <a href="https://github.com/launchdarkly-labs/cloudfront-reverse-proxy">View on GitHub</a>
+  </header>
+
+  <main>
+    <h1>Serve LaunchDarkly from your own domain</h1>
+    <p class="lede">A reverse proxy lets browsers reach LaunchDarkly through a URL you own. Choose a proxy, fill in your details, and copy the configuration. The examples use Acme Corporation, at <code>flags.acme.com</code>.</p>
+
+    <form id="config">
+      <section>
+        <h2>1. Choose a proxy</h2>
+        <div class="choices">
+          <label><input type="radio" name="type" value="cloudformation" checked><span><strong>CloudFront with CloudFormation</strong>AWS runs the proxy. Deploy it from the AWS console or CLI.</span></label>
+          <label><input type="radio" name="type" value="terraform"><span><strong>CloudFront with Terraform</strong>The same AWS proxy, as a Terraform module.</span></label>
+          <label><input type="radio" name="type" value="nginx"><span><strong>nginx</strong>You run the proxy, on any cloud or on your own servers.</span></label>
+        </div>
+      </section>
+
+      <section>
+        <h2>2. Enter your details</h2>
+        <div class="fields">
+          <label>Proxy domain
+            <input name="domain" value="flags.acme.com" autocomplete="off" spellcheck="false">
+            <small data-for="cloudformation terraform">Needs a Route 53 hosted zone. Leave empty to use the CloudFront domain.</small>
+            <small data-for="nginx">Point this domain's DNS at your nginx server.</small>
+          </label>
+          <label data-for="cloudformation terraform">Name
+            <input name="name" value="ld-cloudfront-proxy" autocomplete="off" spellcheck="false">
+            <small>Stack name or resource prefix. Must be unique in the AWS account.</small>
+          </label>
+          <label data-for="cloudformation terraform">Price class
+            <select name="priceClass">
+              <option value="PriceClass_100">PriceClass_100 (lowest cost)</option>
+              <option value="PriceClass_200">PriceClass_200 (more edge locations)</option>
+              <option value="PriceClass_All">PriceClass_All (every edge location)</option>
+            </select>
+          </label>
+          <label data-for="cloudformation terraform">Access log bucket (optional)
+            <input name="loggingBucket" placeholder="acme-cloudfront-logs" autocomplete="off" spellcheck="false">
+            <small>S3 bucket name only. Leave empty for no logs.</small>
+          </label>
+          <label data-for="cloudformation terraform">Route 53 hosted zone (optional)
+            <input name="hostedZone" placeholder="acme.com" autocomplete="off" spellcheck="false">
+            <small data-for="cloudformation">Must be public and in the same AWS account. Leave empty to use the closest match.</small>
+            <small data-for="terraform">Must be public and in the same AWS account. Leave empty to use the parent of the proxy domain.</small>
+          </label>
+          <label data-for="nginx">DNS resolver
+            <input name="resolver" value="1.1.1.1" autocomplete="off" spellcheck="false">
+            <small>IP address nginx uses to look up LaunchDarkly's hosts.</small>
+          </label>
+        </div>
+        <p id="errors" role="alert"></p>
+      </section>
+    </form>
+
+    <div id="results">
+      <section>
+        <h2>3. Deploy the proxy</h2>
+        <div id="deploy"></div>
+      </section>
+
+      <section>
+        <h2>4. Your SDK configuration</h2>
+        <p>Set all three URLs to the proxy. If you leave one out, the SDK sends that traffic straight to LaunchDarkly.</p>
+        <label class="inline">SDK
+          <select id="sdk">
+            <option value="react">React (@launchdarkly/react-sdk 4.2+)</option>
+            <option value="js">JavaScript (@launchdarkly/js-client-sdk 4.9+)</option>
+            <option value="legacy">React (launchdarkly-react-client-sdk 3.x)</option>
+          </select>
+        </label>
+        <fieldset id="rdn" class="switch">
+          <legend>Runtime Delivery Network (RDN)</legend>
+          <label><input type="radio" name="rdn" value="off" checked>Without the RDN</label>
+          <label><input type="radio" name="rdn" value="on">With the RDN</label>
+        </fieldset>
+        <p id="rdn-note" class="note"></p>
+        <div id="sdk-code"></div>
+      </section>
+
+      <section>
+        <h2>5. See how requests change</h2>
+        <p>The browser only talks to your domain. The proxy uses the path to pick the LaunchDarkly host.</p>
+        <div id="flow"></div>
+        <p>To check it, open your app, then look in the browser's <strong>Network</strong> tab. Filter by <code class="proxy-host"></code> to see SDK requests, and by <code>launchdarkly.com</code> to confirm none go there directly.</p>
+        <figure>
+          <picture>
+            <source srcset="devtools.png" media="(prefers-reduced-motion: reduce)">
+            <img src="devtools.gif" width="1120" height="520" loading="lazy" alt="Chrome's Network tab filtered by flags.acme.com. The selected request's URL starts with https://flags.acme.com/sdk/evalx/, and its Preview tab lists two flags, new-checkout and free-shipping-banner.">
+          </picture>
+          <figcaption>The flags request in Chrome DevTools, going to Acme's proxy. Recorded with the real SDK against a local stand-in for the proxy, with example flags.</figcaption>
+        </figure>
+      </section>
+    </div>
+  </main>
+
+  <footer>This is not an officially supported LaunchDarkly solution. Everything on this page runs in your browser; nothing you enter is sent anywhere.</footer>
+</body>
+</html>
