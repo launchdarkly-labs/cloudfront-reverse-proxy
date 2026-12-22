@@ -12,11 +12,13 @@ const variables = read('infrastructure/templates/terraform/variables.tf');
 const acme = {
   type: 'cloudformation', domain: 'flags.acme.com', name: 'ld-cloudfront-proxy', priceClass: 'PriceClass_100',
   loggingBucket: 'acme-logs', hostedZone: 'acme.com', resolver: '1.1.1.1',
+  proxyName: 'ld-proxy', project: 'acme-ld-proxy', resourceGroup: 'acme-ld-proxy', secretId: 'https://acme.vault.azure.net/secrets/flags',
+  identity: '/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/acme-ld-proxy/providers/Microsoft.ManagedIdentity/userAssignedIdentities/ld-proxy',
 };
 const code = (c) => deploy(c).blocks.map((b) => b.code).join('\n');
 
 test('the default Acme details are valid for every proxy', () => {
-  for (const type of ['cloudformation', 'terraform', 'nginx']) assert.deepEqual(validate({ ...acme, type }), []);
+  for (const type of ['cloudformation', 'terraform', 'google', 'azure', 'nginx']) assert.deepEqual(validate({ ...acme, type }), []);
   // The zone apex works when its hosted zone is given.
   for (const type of ['cloudformation', 'terraform']) assert.deepEqual(validate({ ...acme, type, domain: 'acme.com' }), []);
 });
@@ -26,6 +28,9 @@ test('unsafe or malformed values are rejected', () => {
     { domain: 'flags.acme.com; rm -rf /' }, { domain: 'https://flags.acme.com' }, { domain: 'acme.com', hostedZone: '' },
     { name: 'a$(id)' }, { name: '' }, { priceClass: 'x' }, { loggingBucket: 's3://acme-logs' },
     { hostedZone: '"${x}"' }, { hostedZone: 'other.com' },
+    { type: 'google', domain: '' }, { type: 'google', project: 'acme; ls' }, { type: 'google', proxyName: 'LD_Proxy' },
+    { type: 'azure', domain: '' }, { type: 'azure', resourceGroup: 'a"b' }, { type: 'azure', identity: 'ld-proxy' },
+    { type: 'azure', secretId: 'https://acme.vault.azure.net/secrets/flags/0123456789abcdef' },
     { type: 'nginx', domain: '' }, { type: 'nginx', resolver: '1.1.1.1; }' }, { type: 'nginx', resolver: '1.1.1.999' },
   ];
   for (const change of bad) assert.notDeepEqual(validate({ ...acme, ...change }), [], JSON.stringify(change));
@@ -46,6 +51,26 @@ test('Terraform output only uses variables the module has', () => {
   const used = [...code({ ...acme, type: 'terraform' }).matchAll(/^  (\w+) += "(?!>=|us-east-1|github)/gm)].map((m) => m[1]);
   assert.deepEqual(used, ['name', 'domain_name', 'hosted_zone_name', 'price_class', 'logging_bucket']);
   for (const name of used) assert.ok(variables.includes(`variable "${name}"`), name);
+});
+
+test('Google Cloud and Azure output matches their modules', () => {
+  for (const [type, folder, provider] of [['google', 'google-cloud', 'google'], ['azure', 'azure', 'azurerm']]) {
+    const main = deploy({ ...acme, type }).blocks[0].code;
+    const inputs = read(`infrastructure/templates/${folder}/variables.tf`);
+    const declared = [...inputs.matchAll(/variable "(\w+)" \{([\s\S]*?)\n\}/g)].map(([, name, body]) => ({ name, required: !/^  default /m.test(body) }));
+    const used = [...main.split('module "proxy"')[1].split('\n}')[0].matchAll(/^  (\w+) +=/gm)].map((m) => m[1]).filter((k) => k !== 'source');
+    for (const name of used) assert.ok(declared.some((d) => d.name === name), `${folder} has no ${name}`);
+    for (const d of declared.filter((x) => x.required)) assert.ok(used.includes(d.name), `${folder} needs ${d.name}`);
+    assert.ok(main.includes(`//infrastructure/templates/${folder}?ref=${MODULE_VERSION}"`));
+    assert.ok(main.includes(read(`infrastructure/templates/${folder}/versions.tf`).match(new RegExp(`hashicorp/${provider}"\\s+version = "([^"]+)"`))[1]));
+    for (const output of ['proxy_url', 'dns_records']) assert.ok(read(`infrastructure/templates/${folder}/outputs.tf`).includes(`output "${output}"`));
+  }
+});
+
+test('the page offers every proxy, with valid defaults', () => {
+  const html = read('site/index.html');
+  for (const type of ['cloudformation', 'terraform', 'google', 'azure', 'nginx']) assert.ok(html.includes(`name="type" value="${type}"`), type);
+  for (const field of ['proxyName', 'project', 'resourceGroup', 'secretId', 'identity']) assert.ok(html.includes(`name="${field}" value="${acme[field]}"`), field);
 });
 
 test('the Terraform example uses the version in the templates', () => {

@@ -1,8 +1,8 @@
 // Builds everything the page shows. No DOM access, so tests/site can run it in Node.
 
 const REPO = 'launchdarkly-labs/cloudfront-reverse-proxy';
-// The release the generated Terraform module is pinned to.
-export const MODULE_VERSION = 'v1.2.0';
+// The release the generated Terraform modules are pinned to.
+export const MODULE_VERSION = 'v1.3.0';
 export const TEMPLATE_URL = 'https://ld-cloudfront-proxy-templates-09-25-25.s3.amazonaws.com/cloudfront.yaml';
 export const NGINX_IMAGE = 'nginx:1.30.9-alpine';
 export const PRICE_CLASSES = ['PriceClass_100', 'PriceClass_200', 'PriceClass_All'];
@@ -16,6 +16,18 @@ export function validate(c) {
   if (c.type === 'nginx') {
     if (!DOMAIN.test(c.domain)) errors.push('Enter a proxy domain, such as flags.acme.com.');
     if (!IPV4.test(c.resolver)) errors.push('Enter the DNS resolver as an IPv4 address, such as 1.1.1.1.');
+    return errors;
+  }
+  if (c.type === 'google' || c.type === 'azure') {
+    if (!DOMAIN.test(c.domain)) errors.push('Enter a proxy domain, such as flags.acme.com.');
+    if (!/^[a-z]([a-z0-9-]{0,48}[a-z0-9])?$/.test(c.proxyName)) errors.push('Enter a name of up to 50 lowercase letters, numbers and hyphens that starts with a letter.');
+    if (c.type === 'google') {
+      if (!/^([a-z0-9.-]+:)?[a-z][a-z0-9-]{4,28}[a-z0-9]$/.test(c.project)) errors.push('Enter a Google Cloud project ID, such as acme-ld-proxy.');
+      return errors;
+    }
+    if (!/^[\w().-]{0,89}[\w()-]$/.test(c.resourceGroup)) errors.push('Enter a resource group name, such as acme-ld-proxy.');
+    if (!/^https:\/\/[a-z0-9-]+\.vault\.[a-z.]+\/secrets\/[A-Za-z0-9-]+$/.test(c.secretId)) errors.push('Enter the certificate as a Key Vault secret ID without a version, such as https://acme.vault.azure.net/secrets/flags.');
+    if (!/^\/subscriptions\/[0-9a-f-]{36}\/resourceGroups\/[\w().-]+\/providers\/Microsoft\.ManagedIdentity\/userAssignedIdentities\/[\w-]+$/i.test(c.identity)) errors.push("Enter the managed identity's full resource ID, starting with /subscriptions/.");
     return errors;
   }
   if (c.domain && !DOMAIN.test(c.domain)) errors.push('Enter a proxy domain, such as flags.acme.com, or leave it empty.');
@@ -34,7 +46,7 @@ export function validate(c) {
 export const proxyHost = (c) => c.domain || 'YOUR-DISTRIBUTION.cloudfront.net';
 
 export function deploy(c) {
-  return { cloudformation, terraform, nginx }[c.type](c);
+  return { cloudformation, terraform, google, azure, nginx }[c.type](c);
 }
 
 function cloudformation(c) {
@@ -117,6 +129,87 @@ output "proxy_url" {
 }`,
       },
       { title: 'Terminal', code: 'terraform init\nterraform apply\nterraform output proxy_url' },
+    ],
+  };
+}
+
+// Google Cloud and Azure: the same main.tf apart from the provider and the module's inputs.
+function cloudModule({ folder, source, version, provider, inputs }) {
+  const width = Math.max(...inputs.map(([k]) => k.length));
+  return {
+    title: 'main.tf',
+    code: `terraform {
+  required_version = ">= 1.7"
+
+  required_providers {
+    ${source} = {
+      source  = "hashicorp/${source}"
+      version = "${version}"
+    }
+  }
+}
+
+provider "${source}" {
+  ${provider}
+}
+
+module "proxy" {
+  source = "github.com/${REPO}//infrastructure/templates/${folder}?ref=${MODULE_VERSION}"
+
+${inputs.map(([k, v]) => `  ${k.padEnd(width)} = "${v}"`).join('\n')}
+}
+
+output "proxy_url" {
+  value = module.proxy.proxy_url
+}
+
+output "dns_records" {
+  value = module.proxy.dns_records
+}`,
+  };
+}
+
+const readme = (folder) => ({ text: 'Read the setup guide', url: `https://github.com/${REPO}/tree/main/infrastructure/templates/${folder}#readme` });
+
+function google(c) {
+  return {
+    intro: "Preview: this module hasn't run on a live Google Cloud project yet, so test it before you send production traffic through it. Save this as main.tf in an empty directory, apply it, then create the DNS records it prints. The setup guide has the roles you need and how to test it.",
+    link: readme('google-cloud'),
+    blocks: [
+      cloudModule({
+        folder: 'google-cloud', source: 'google', version: '>= 6.0, < 9.0', provider: `project = "${c.project}"`,
+        inputs: [['name', c.proxyName], ['domain_name', c.domain]],
+      }),
+      {
+        title: 'Terminal',
+        code: `gcloud services enable compute.googleapis.com certificatemanager.googleapis.com --project ${c.project}
+terraform init
+terraform apply
+terraform output dns_records`,
+      },
+    ],
+  };
+}
+
+function azure(c) {
+  return {
+    intro: "Preview: this module hasn't run on a live Azure subscription yet, so test it before you send production traffic through it. Save this as main.tf in an empty directory, apply it, then create the DNS record it prints. The setup guide has the permissions you need and how to test it.",
+    link: readme('azure'),
+    blocks: [
+      cloudModule({
+        folder: 'azure', source: 'azurerm', version: '>= 5.0, < 6.0', provider: 'features {}',
+        inputs: [
+          ['name', c.proxyName], ['domain_name', c.domain], ['resource_group_name', c.resourceGroup],
+          ['key_vault_secret_id', c.secretId], ['identity_id', c.identity],
+        ],
+      }),
+      {
+        title: 'Terminal',
+        code: `export ARM_SUBSCRIPTION_ID=$(az account show --query id -o tsv)
+terraform init
+terraform apply
+terraform output dns_records`,
+      },
     ],
   };
 }

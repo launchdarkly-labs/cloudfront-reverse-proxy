@@ -8,11 +8,25 @@ An AWS CloudFront distribution that acts as a reverse proxy for LaunchDarkly's S
 
 ## Set Up Your Proxy
 
-**[Open the setup page](https://launchdarkly-labs.github.io/cloudfront-reverse-proxy/)** to choose a proxy (CloudFront with CloudFormation or Terraform, or nginx), fill in your details, and copy the deployment commands and SDK configuration. It also shows how your app's requests change. Everything runs in your browser; nothing you enter is sent anywhere.
+**[Open the setup page](https://launchdarkly-labs.github.io/cloudfront-reverse-proxy/)** to choose a proxy (CloudFront with CloudFormation or Terraform, Google Cloud, Azure, or nginx), fill in your details, and copy the deployment commands and SDK configuration. It also shows how your app's requests change. Everything runs in your browser; nothing you enter is sent anywhere.
 
 [![The setup page: choose a proxy, enter your details, and copy the commands to deploy it](docs/images/setup-page.png)](https://launchdarkly-labs.github.io/cloudfront-reverse-proxy/)
 
 For nginx, see also the [nginx research notes](docs/research/nginx-reverse-proxy.md). The rest of this README covers CloudFront.
+
+### Google Cloud and Azure (preview)
+
+Terraform modules with the same routes as the CloudFront proxy. **Neither has been deployed to a live cloud yet,** so follow the checks in its README before you send production traffic through it.
+
+| | CloudFront | [Google Cloud](infrastructure/templates/google-cloud/README.md) | [Azure](infrastructure/templates/azure/README.md) |
+|---|---|---|---|
+| Built on | CloudFront | Global external Application Load Balancer | Application Gateway v2 |
+| Reach | Global | Global | One region |
+| Certificate | Created for you | Created for you | You supply one |
+| Works without your own domain | Yes | No | No |
+| DNS records | Created for you in Route 53 | You create them | You create them |
+| Streams close after | 120 seconds of silence | 24 hours in total | 240 seconds of silence |
+| Fixed cost per month | None | About $18 | About $150 to $266 |
 
 ## Quick Start
 
@@ -91,7 +105,7 @@ Alternatively, you may update your domain registrar's NS records to point to the
 | `UseCustomDomain` | `false` | `true`/`false` | Use your own domain instead of CloudFront default |
 | `DomainName` | `""` | Your domain | Required if UseCustomDomain=true (e.g., `flags.my-company.com`) - will auto-create certificate and DNS records |
 | `HostedZoneName` | `""` | Your hosted zone | Optional public Route 53 hosted zone for `DomainName` (e.g., `my-company.com`). Leave empty to use the closest match in the account |
-| `PriceClass` | `PriceClass_100` | `PriceClass_100`/`200`/`All` | Coverage: US/Canada/Europe/Asia (100) vs Global (All) |
+| `PriceClass` | `PriceClass_100` | `PriceClass_100`/`200`/`All` | Which CloudFront locations serve your traffic. See [Price Class Options](#price-class-options) |
 | `EnableLogging` | `false` | `true`/`false` | Enable CloudFront access logging |
 | `LoggingBucket` | `""` | S3 bucket name | Required if EnableLogging=true |
 | `CertificateArn` | `""` | ACM certificate ARN in `us-east-1` | Bring your own certificate, for DNS outside Route 53. Needs `UseCustomDomain=true` and `DomainName`. No certificate, hosted zone lookup or DNS record is created: create a CNAME from `DomainName` to the `DistributionDomainName` output yourself. See [DNS outside Route 53](#dns-outside-route-53-bring-your-own-certificate). |
@@ -115,9 +129,13 @@ The proxy answers on the domain as soon as the CNAME resolves. The certificate s
 
 ### Price Class Options
 
-- **PriceClass_100** (Recommended): US, Canada, Europe, Asia - Lowest cost
-- **PriceClass_200**: Adds Middle East, Africa - Medium cost  
-- **PriceClass_All**: Global coverage - Highest cost
+The price class limits which CloudFront locations serve your traffic. It isn't a fixed fee: you pay for traffic, and some locations cost more. People outside the class can still use the proxy, but it may be slower for them.
+
+- **PriceClass_100** (default, lowest cost): US, Canada, Mexico, Europe, Israel and Türkiye
+- **PriceClass_200**: adds Japan, India, Hong Kong, Indonesia, Malaysia, the Philippines, Singapore, South Korea, Taiwan, Thailand and Vietnam
+- **PriceClass_All**: adds South America, Australia, New Zealand, the Middle East and Africa
+
+These groups come from [CloudFront pricing](https://aws.amazon.com/cloudfront/pricing/pay-as-you-go/). Google Cloud and Azure have no price class. Google's load balancer always uses its whole network, and the Azure gateway runs in the one region you choose.
 
 ### Limitations
 
@@ -620,7 +638,7 @@ Each project configures its SDK independently using different SDK keys and base 
 
 | Workflow | Runs | What it does |
 |---|---|---|
-| **Terraform checks** (`terraform.yml`) | On pull requests | Offline checks: Terraform fmt, validate, tests, tflint, Trivy and the docs tables; cfn-lint; and that the CloudFormation template and the Terraform module route the same way. No AWS access. |
+| **Terraform checks** (`terraform.yml`) | On pull requests | Offline checks for the AWS, Google Cloud and Azure modules: Terraform fmt, validate, tests, tflint, Trivy and the docs tables; cfn-lint; and that every template and module routes the same way. No cloud access. |
 | **Setup page** (`pages.yml`) | On pull requests and merges to `main` that change the page or the templates | Tests the [setup page](https://launchdarkly-labs.github.io/cloudfront-reverse-proxy/) in `site/`, and publishes it to GitHub Pages from `main` |
 | **Deploy CloudFormation Template to S3** (`deploy-template-to-s3-bucket.yml`) | When the templates change on `main`, or by hand | Uploads the templates behind the one-click deploy buttons |
 | **Deploy or destroy proxy** (`deploy.yml`) | By hand | Deploys or destroys the proxy in your AWS account. See [Option 4](#option-4-deploy-from-github-actions-in-your-fork). |

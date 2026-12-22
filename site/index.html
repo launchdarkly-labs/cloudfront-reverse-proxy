@@ -28,6 +28,8 @@
         <div class="choices">
           <label><input type="radio" name="type" value="cloudformation" checked><span><strong>CloudFront with CloudFormation</strong>AWS runs the proxy. Deploy it from the AWS console or CLI.</span></label>
           <label><input type="radio" name="type" value="terraform"><span><strong>CloudFront with Terraform</strong>The same AWS proxy, as a Terraform module.</span></label>
+          <label><input type="radio" name="type" value="google"><span><strong>Google Cloud (preview)</strong>A global load balancer, as a Terraform module. Not yet tested on a live Google Cloud project.</span></label>
+          <label><input type="radio" name="type" value="azure"><span><strong>Azure (preview)</strong>An Application Gateway in one region, as a Terraform module. Not yet tested on a live Azure subscription.</span></label>
           <label><input type="radio" name="type" value="nginx"><span><strong>nginx</strong>You run the proxy, on any cloud or on your own servers.</span></label>
         </div>
       </section>
@@ -38,6 +40,7 @@
           <label>Proxy domain
             <input name="domain" value="flags.acme.com" autocomplete="off" spellcheck="false">
             <small data-for="cloudformation terraform">Needs a Route 53 hosted zone. Leave empty to use the CloudFront domain.</small>
+            <small data-for="google azure">Required. You create its DNS records, at any DNS provider.</small>
             <small data-for="nginx">Point this domain's DNS at your nginx server.</small>
           </label>
           <label data-for="cloudformation terraform">Name
@@ -59,6 +62,26 @@
             <input name="hostedZone" placeholder="acme.com" autocomplete="off" spellcheck="false">
             <small data-for="cloudformation">Must be public and in the same AWS account. Leave empty to use the closest match.</small>
             <small data-for="terraform">Must be public and in the same AWS account. Leave empty to use the parent of the proxy domain.</small>
+          </label>
+          <label data-for="google azure">Name
+            <input name="proxyName" value="ld-proxy" autocomplete="off" spellcheck="false">
+            <small data-for="google">Resource prefix. Must be unique in the project.</small>
+            <small data-for="azure">Resource name. Must be unique in the resource group.</small>
+          </label>
+          <label data-for="google">Google Cloud project ID
+            <input name="project" value="acme-ld-proxy" autocomplete="off" spellcheck="false">
+          </label>
+          <label data-for="azure">Resource group
+            <input name="resourceGroup" value="acme-ld-proxy" autocomplete="off" spellcheck="false">
+            <small>Must already exist. The proxy runs in its region.</small>
+          </label>
+          <label data-for="azure">Certificate in Key Vault
+            <input name="secretId" value="https://acme.vault.azure.net/secrets/flags" autocomplete="off" spellcheck="false">
+            <small>The certificate's secret ID, without the version at the end.</small>
+          </label>
+          <label data-for="azure">Managed identity
+            <input name="identity" value="/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/acme-ld-proxy/providers/Microsoft.ManagedIdentity/userAssignedIdentities/ld-proxy" autocomplete="off" spellcheck="false">
+            <small>Resource ID of an identity that can read the certificate.</small>
           </label>
           <label data-for="nginx">DNS resolver
             <input name="resolver" value="1.1.1.1" autocomplete="off" spellcheck="false">
