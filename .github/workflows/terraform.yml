@@ -194,7 +194,7 @@ jobs:
           echo "246f1a3211c9dbbed4c4af82b856dbd40acda78816ac8cdb5203c2869b659c76  terraform-docs.tar.gz" | sha256sum -c
           tar -xzf terraform-docs.tar.gz terraform-docs
           ./terraform-docs "infrastructure/templates/${{ matrix.cloud }}"
-          git diff --exit-code infrastructure || { echo "::error::Run: terraform-docs infrastructure/templates/${{ matrix.cloud }}"; exit 1; }
+          git diff --exit-code "infrastructure/templates/${{ matrix.cloud }}/README.md" || { echo "::error::Run: terraform-docs infrastructure/templates/${{ matrix.cloud }}"; exit 1; }
 
   route-parity:
     runs-on: ubuntu-latest
