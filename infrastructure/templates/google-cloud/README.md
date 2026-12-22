@@ -75,14 +75,14 @@ The [research notes](../../../docs/research/google-cloud-reverse-proxy.md) have 
 ### Requirements
 
 | Name | Version |
-|------|---------|
+| ---- | ------- |
 | terraform | >= 1.7 |
 | google | >= 6.0, < 9.0 |
 
 ### Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | certificate\_id | ID of an existing global Certificate Manager certificate that covers domain\_name (projects/<project>/locations/global/certificates/<name>). The module never changes or deletes it. Leave empty to have the module create a managed certificate that renews itself. | `string` | `""` | no |
 | client\_side\_routes | Routes for client-side JavaScript SDKs (flags, streaming and events at clientsdk., clientstream. and events.launchdarkly.com). | `bool` | `true` | no |
 | domain\_name | Domain for the proxy, in lowercase (e.g. flags.example.com). Create the DNS records in the dns\_records output yourself. | `string` | n/a | yes |
@@ -95,7 +95,7 @@ The [research notes](../../../docs/research/google-cloud-reverse-proxy.md) have 
 ### Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | dns\_records | DNS records to create at your DNS provider. Create the CNAME first and keep it: Google uses it to issue and renew the certificate. The A record sends traffic to the proxy. |
 | proxy\_url | URL to use in your LaunchDarkly SDK configuration |
 <!-- END_TF_DOCS -->

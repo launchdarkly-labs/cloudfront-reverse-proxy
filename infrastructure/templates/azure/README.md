@@ -78,14 +78,14 @@ The [research notes](../../../docs/research/azure-reverse-proxy.md) have the rea
 ### Requirements
 
 | Name | Version |
-|------|---------|
+| ---- | ------- |
 | terraform | >= 1.7 |
 | azurerm | >= 5.0, < 6.0 |
 
 ### Inputs
 
 | Name | Description | Type | Default | Required |
-|------|-------------|------|---------|:--------:|
+| ---- | ----------- | ---- | ------- | :------: |
 | client\_side\_routes | Routes for client-side JavaScript SDKs (flags, streaming and events at clientsdk., clientstream. and events.launchdarkly.com). | `bool` | `true` | no |
 | domain\_name | Domain for the proxy, in lowercase (e.g. flags.example.com). Create the DNS records in the dns\_records output yourself. | `string` | n/a | yes |
 | http2\_enabled | Accept HTTP/2 from SDKs. Off by default, because Azure closes HTTP/2 connections after 180 seconds idle, and its docs don't say whether a quiet stream counts as idle. With it off, browsers allow about 6 connections to the proxy at once, across all tabs. | `bool` | `false` | no |
@@ -104,7 +104,7 @@ The [research notes](../../../docs/research/azure-reverse-proxy.md) have the rea
 ### Outputs
 
 | Name | Description |
-|------|-------------|
+| ---- | ----------- |
 | dns\_records | DNS record to create at your DNS provider. Delete it before you destroy the proxy, because Azure can give the address to someone else. |
 | proxy\_url | URL to use in your LaunchDarkly SDK configuration |
 <!-- END_TF_DOCS -->
