@@ -71,8 +71,9 @@
           <label data-for="google">Google Cloud project ID
             <input name="project" value="acme-ld-proxy" autocomplete="off" spellcheck="false">
           </label>
-          <label data-for="azure">Resource group
-            <input name="resourceGroup" value="acme-ld-proxy" autocomplete="off" spellcheck="false">
+          <label data-for="azure" for="resource-group">
+            <span>Resource group <button type="button" class="tip" aria-label="About the region" aria-describedby="region-tip">?<span id="region-tip" role="tooltip">The proxy runs in this resource group's region, so choose a group in the region closest to most of your users. To use a different region, create a resource group there.</span></button></span>
+            <input id="resource-group" aria-label="Resource group" name="resourceGroup" value="acme-ld-proxy" autocomplete="off" spellcheck="false">
             <small>Must already exist. The proxy runs in its region.</small>
           </label>
           <label data-for="azure">Certificate in Key Vault
