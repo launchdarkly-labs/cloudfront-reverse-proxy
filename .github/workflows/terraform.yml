@@ -9,7 +9,6 @@ on:
   pull_request:
     paths:
       - 'infrastructure/templates/**'
-      - 'README.md'
       - '.cfnlintrc'
       - '.github/scripts/check-template-sync.py'
       - '.github/scripts/check-route-parity.py'
@@ -99,7 +98,7 @@ jobs:
           echo "246f1a3211c9dbbed4c4af82b856dbd40acda78816ac8cdb5203c2869b659c76  terraform-docs.tar.gz" | sha256sum -c
           tar -xzf terraform-docs.tar.gz terraform-docs
           ./terraform-docs infrastructure/templates/terraform
-          git diff --exit-code README.md || { echo "::error::README.md is out of date. Run: terraform-docs infrastructure/templates/terraform"; exit 1; }
+          git diff --exit-code infrastructure/templates/terraform/README.md || { echo "::error::Run: terraform-docs infrastructure/templates/terraform"; exit 1; }
 
   cloudformation:
     runs-on: ubuntu-latest

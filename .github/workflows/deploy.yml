@@ -5,7 +5,7 @@ name: Deploy or destroy proxy
 # admins can run it; in a fork, anyone with write access can.
 #
 # Setup: a GitHub environment named "deploy" with
-#   secret   AWS_DEPLOY_ROLE_ARN  IAM role this environment can assume through GitHub OIDC (see the README)
+#   secret   AWS_DEPLOY_ROLE_ARN  IAM role this environment can assume through GitHub OIDC (see docs/deploy-from-github-actions.md)
 #   secret   PROXY_DOMAIN_NAME    Optional custom domain, in a public Route 53 hosted zone. A secret so
 #                                 GitHub masks it in the logs. Leave it unset to use the CloudFront domain.
 #   variable PROXY_NAME           Optional. Stack name and resource name prefix; ld-cloudfront-proxy if unset

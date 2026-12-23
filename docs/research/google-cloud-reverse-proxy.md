@@ -33,7 +33,7 @@ Researched 2026-12-22. It aims to match the routing in this repo's [Terraform mo
 
 **Use `HTTPS` (HTTP/1.1) to LaunchDarkly.** With HTTP/2, Google warns of [many more TCP connections and no connection pooling][overview], and limits concurrent streams on a connection to 100. SSE doesn't need HTTP/2 on that side. All seven LaunchDarkly hosts accept both versions (tested).
 
-**HTTP/3:** a QUIC session closes after the shorter of the client's idle timeout and [240 seconds][dist]. LaunchDarkly's heartbeats, [61-94 seconds apart](../../README.md#streaming-connection-timeout), fit inside Google's part of that. If the live test shows drops, set `quic_override = "DISABLE"` on the HTTPS proxy.
+**HTTP/3:** a QUIC session closes after the shorter of the client's idle timeout and [240 seconds][dist]. LaunchDarkly's heartbeats, [61-94 seconds apart](../cloudfront.md#streaming-connection-timeout), fit inside Google's part of that. If the live test shows drops, set `quic_override = "DISABLE"` on the HTTPS proxy.
 
 ## 2. Timeouts and retries
 
@@ -154,7 +154,7 @@ The URL map also accepts `test` blocks, which check the routing and rewrites [wh
 
 **Leave it off.** It would add risk and save almost nothing.
 
-- **CloudFront barely caches today.** Only client-side flag routes use a caching policy, with a default of 300 seconds and a maximum of 600. LaunchDarkly sends `max-age=0` with an ETag, so CloudFront [revalidates every request](../../README.md#performance-testing). RDN polling and streams allow at most 1 second, and server-side and observability routes turn caching off.
+- **CloudFront barely caches today.** Only client-side flag routes use a caching policy, with a default of 300 seconds and a maximum of 600. LaunchDarkly sends `max-age=0` with an ETag, so CloudFront [revalidates every request](../cloudfront.md#caching). RDN polling and streams allow at most 1 second, and server-side and observability routes turn caching off.
 - **Google advises against it here:** "Don't use Cloud CDN to cache [user-specific content][cdn-best]." Flag values are specific to one context.
 - **It may break the `Host` header.** The overview table says custom headers on this load balancer are ["Not supported with Cloud CDN"][overview], and this design needs a custom `Host`.
 - Only [`GET` responses are cached][cdn-cache], and requests with `Authorization` are cached only if the response explicitly allows it.

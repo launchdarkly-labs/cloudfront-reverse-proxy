@@ -53,7 +53,7 @@ RDN is opt-in through the SDK's [`dataSystem` option][rdn] (JavaScript SDK 4.9 o
 | gzip | nginx's `gzip` is [off by default][gzip]. Leave it off. |
 | `http2 on` | [Available since 1.25.1][http2]. Lets a stream share one browser connection with other requests. |
 
-This repo measured heartbeats [61-90 seconds apart](../../README.md#streaming-connection-timeout), so the 60s default drops streams. LaunchDarkly's SDK sets its own read timeout to 5 minutes, described as [slightly longer than the expected heartbeat interval][stream-js]. 360s lets the SDK, not nginx, decide that a stream is dead. LaunchDarkly's docs don't appear to publish a heartbeat interval.
+This repo measured heartbeats [61-90 seconds apart](../cloudfront.md#streaming-connection-timeout), so the 60s default drops streams. LaunchDarkly's SDK sets its own read timeout to 5 minutes, described as [slightly longer than the expected heartbeat interval][stream-js]. 360s lets the SDK, not nginx, decide that a stream is dead. LaunchDarkly's docs don't appear to publish a heartbeat interval.
 
 ## 3. TLS to LaunchDarkly
 
@@ -93,7 +93,7 @@ LaunchDarkly's IPs can change, and nginx resolves a plain upstream name only at 
 
 ## 7. Caching
 
-Don't cache. `proxy_cache` is off unless configured. This repo found that LaunchDarkly sends `Cache-Control: max-age=0` with an ETag, so CloudFront [revalidates every request](../../README.md#performance-testing) anyway. Responses are also specific to one context, so few requests would share a cache entry. Browsers' own ETag requests still work through nginx.
+Don't cache. `proxy_cache` is off unless configured. This repo found that LaunchDarkly sends `Cache-Control: max-age=0` with an ETag, so CloudFront [revalidates every request](../cloudfront.md#caching) anyway. Responses are also specific to one context, so few requests would share a cache entry. Browsers' own ETag requests still work through nginx.
 
 ## 8. Trade-offs against CloudFront
 
@@ -101,7 +101,7 @@ Don't cache. `proxy_cache` is off unless configured. This repo found that Launch
 |---|---|---|
 | Operation | You run, patch, scale and monitor it, and renew certificates | Managed |
 | Location | Wherever you host it | Edge locations |
-| Stream timeout | Any value | 120s without a quota increase ([repo README](../../README.md#streaming-connection-timeout)) |
+| Stream timeout | Any value | 120s without a quota increase ([CloudFront notes](../cloudfront.md#streaming-connection-timeout)) |
 | `REPORT` requests | Forwarded | Not among the [supported methods][cf-behavior] |
 
 - **Patching matters.** The [1.31.11 release][changes] (9 December 2026) alone fixed six CVEs. Pin a version and update it.

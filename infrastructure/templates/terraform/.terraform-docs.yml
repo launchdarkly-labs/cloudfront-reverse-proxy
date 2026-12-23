@@ -1,4 +1,4 @@
-# Writes the requirements, variables and outputs tables into the repository README:
+# Writes the requirements, variables and outputs tables into this module's README:
 #   terraform-docs infrastructure/templates/terraform
 formatter: markdown table
 
@@ -9,7 +9,7 @@ sections:
     - outputs
 
 output:
-  file: ../../../README.md
+  file: README.md
   mode: inject
   template: |-
     <!-- BEGIN_TF_DOCS -->
@@ -18,7 +18,7 @@ output:
 
 settings:
   anchor: false
-  indent: 5
+  indent: 3
   html: false
   hide-empty: true
   lockfile: false
