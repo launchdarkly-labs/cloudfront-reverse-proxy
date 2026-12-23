@@ -80,7 +80,6 @@ Outputs:
 - **Use clear, actionable language** in documentation
 - **Include examples** for configuration options
 - **Test all documented commands** to ensure they work
-- **Update deployment tables** if adding new regions
 
 ### Testing
 
