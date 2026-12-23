@@ -28,6 +28,8 @@ Terraform modules with the same routes as the CloudFront proxy. **Neither has be
 | Streams close after | 120 seconds of silence | 24 hours in total | 240 seconds of silence |
 | Fixed cost per month | None | About $18 | About $150 to $266 |
 
+**Why Azure runs in one region:** Azure's global service, Front Door, is the closest match to CloudFront, but Microsoft says it [doesn't support Server-Sent Events (SSE)](https://learn.microsoft.com/en-us/azure/frontdoor/standard-premium/websocket), which LaunchDarkly streaming needs. The module uses Application Gateway instead, so people far from its region get their first flags more slowly, and the proxy goes down if that region does. If your users are worldwide, consider the CloudFront proxy: it works with apps hosted on any cloud. If Front Door adds SSE support, we plan to switch to it.
+
 ## Quick Start
 
 ### Prerequisites

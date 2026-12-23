@@ -4,7 +4,7 @@
 
 A Terraform module that serves LaunchDarkly SDK traffic from your own domain, through Application Gateway v2. It has the same routes as the [CloudFront proxy](../../../README.md).
 
-It doesn't use Azure Front Door, because [Front Door doesn't support Server-Sent Events](https://learn.microsoft.com/en-us/azure/frontdoor/standard-premium/websocket), which LaunchDarkly streaming needs.
+It doesn't use Azure Front Door, Azure's global service, because Microsoft says it [doesn't support Server-Sent Events (SSE)](https://learn.microsoft.com/en-us/azure/frontdoor/standard-premium/websocket), which LaunchDarkly streaming needs. If that changes, we plan to switch to it.
 
 ## Before you start
 
@@ -53,7 +53,7 @@ curl -N "https://flags.example.com/eval/<client-side ID>/$CONTEXT"
 
 ## Know the limits
 
-- **One region.** SDKs far from it get slower responses than from CloudFront.
+- **One region.** People far from it get their first flags more slowly, and the proxy goes down if the region does. If your users are worldwide, consider the [CloudFront proxy](../../../README.md), which works with apps hosted on any cloud.
 - **Streams close after 240 seconds of silence,** the most Azure allows. LaunchDarkly's heartbeats arrive well inside that, and SDKs reconnect on their own.
 - **HTTP/2 is off,** because its 180-second idle limit might end streams. Browsers then allow about 6 connections to the proxy at once, across all tabs, and each tab with streaming on uses one. If your users keep many tabs open, set `http2_enabled = true` and check that streams stay open.
 - **Changes can end streams.** Azure closes open connections up to an hour after you change the gateway.
