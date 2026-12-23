@@ -39,6 +39,8 @@ code { color: var(--white); overflow-wrap: anywhere; }
 small { color: var(--gray-03); font-weight: 400; }
 
 .choices, .fields { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); }
+.clouds { margin: 1.5rem 0 0; padding: 0; border: 0; }
+.clouds legend { margin-bottom: .75rem; padding: 0; color: var(--white); font-weight: 600; }
 .choices label { display: flex; gap: .75rem; padding: 1rem; border: 1px solid var(--gray-04); border-radius: 8px; cursor: pointer; }
 .choices label:has(:checked) { border-color: var(--lime); background: var(--gray-06); }
 .choices strong { display: block; }
