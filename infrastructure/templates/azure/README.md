@@ -57,7 +57,7 @@ curl -N "https://flags.example.com/eval/<client-side ID>/$CONTEXT"
 - **Streams close after 240 seconds of silence,** the most Azure allows. LaunchDarkly's heartbeats arrive well inside that, and SDKs reconnect on their own.
 - **HTTP/2 is off,** because its 180-second idle limit might end streams. Browsers then allow about 6 connections to the proxy at once, across all tabs, and each tab with streaming on uses one. If your users keep many tabs open, set `http2_enabled = true` and check that streams stay open.
 - **Changes can end streams.** Azure closes open connections up to an hour after you change the gateway.
-- **`useReport` may not work.** Azure doesn't document support for the `REPORT` method. Use [`usePost`](../../../README.md#react-sdk-react-applications) with the RDN instead.
+- **`useReport` isn't supported.** Azure doesn't document the `REPORT` method, and we haven't tested it. Use [`usePost`](../../../README.md#react-sdk-react-applications) with the RDN instead.
 - **Mobile SDKs aren't supported,** as with the CloudFront proxy.
 - **HTTPS only.** Port 80 is closed.
 - **Request logs are off,** because request URLs contain contexts. An Azure Policy in your organization can still turn them on.
