@@ -69,7 +69,8 @@ test('Google Cloud and Azure output matches their modules', () => {
 
 test('the page offers every proxy, with valid defaults', () => {
   const html = read('site/index.html');
-  for (const type of ['cloudformation', 'terraform', 'google', 'azure', 'nginx']) assert.ok(html.includes(`name="type" value="${type}"`), type);
+  for (const tool of ['cloudformation', 'terraform', 'nginx']) assert.ok(html.includes(`name="tool" value="${tool}"`), tool);
+  for (const cloud of ['terraform', 'google', 'azure']) assert.ok(html.includes(`name="cloud" value="${cloud}"`), cloud);
   for (const field of ['proxyName', 'project', 'resourceGroup', 'secretId', 'identity']) assert.ok(html.includes(`name="${field}" value="${acme[field]}"`), field);
 });
 

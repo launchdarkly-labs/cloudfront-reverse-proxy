@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LaunchDarkly reverse proxy setup</title>
-  <meta name="description" content="Generate the configuration for a reverse proxy that serves LaunchDarkly client-side SDK traffic from your own domain.">
+  <meta name="description" content="Generate the configuration for a reverse proxy that serves LaunchDarkly SDK traffic from your own domain, on AWS, Google Cloud, Azure or nginx.">
   <link rel="icon" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,18 +20,24 @@
 
   <main>
     <h1>Serve LaunchDarkly from your own domain</h1>
-    <p class="lede">A reverse proxy lets browsers reach LaunchDarkly through a URL you own. Choose a proxy, fill in your details, and copy the configuration. The examples use Acme Corporation, at <code>flags.acme.com</code>.</p>
+    <p class="lede">A reverse proxy lets browsers reach LaunchDarkly through a URL you own. Run it on AWS, Google Cloud or Azure, or host it yourself with nginx. Choose a proxy, fill in your details, and copy the configuration. The examples use Acme Corporation, at <code>flags.acme.com</code>.</p>
 
     <form id="config">
       <section>
         <h2>1. Choose a proxy</h2>
         <div class="choices">
-          <label><input type="radio" name="type" value="cloudformation" checked><span><strong>CloudFront with CloudFormation</strong>AWS runs the proxy. Deploy it from the AWS console or CLI.</span></label>
-          <label><input type="radio" name="type" value="terraform"><span><strong>CloudFront with Terraform</strong>The same AWS proxy, as a Terraform module.</span></label>
-          <label><input type="radio" name="type" value="google"><span><strong>Google Cloud (preview)</strong>A global load balancer, as a Terraform module. Not yet tested on a live Google Cloud project.</span></label>
-          <label><input type="radio" name="type" value="azure"><span><strong>Azure (preview)</strong>An Application Gateway in one region, as a Terraform module. Not yet tested on a live Azure subscription.</span></label>
-          <label><input type="radio" name="type" value="nginx"><span><strong>nginx</strong>You run the proxy, on any cloud or on your own servers.</span></label>
+          <label><input type="radio" name="tool" value="cloudformation" checked><span><strong>CloudFormation</strong>AWS CloudFront runs the proxy. Deploy it from the AWS console or CLI.</span></label>
+          <label><input type="radio" name="tool" value="terraform"><span><strong>Terraform</strong>A managed proxy on AWS, Google Cloud or Azure, as a Terraform module.</span></label>
+          <label><input type="radio" name="tool" value="nginx"><span><strong>nginx</strong>You run the proxy, on any cloud or on your own servers.</span></label>
         </div>
+        <fieldset class="clouds" data-for="terraform google azure">
+          <legend>Choose a cloud</legend>
+          <div class="choices">
+            <label><input type="radio" name="cloud" value="terraform" checked><span><strong>AWS CloudFront</strong>Global. The same proxy as CloudFormation.</span></label>
+            <label><input type="radio" name="cloud" value="google"><span><strong>Google Cloud (preview)</strong>A global load balancer. Not yet tested on a live Google Cloud project.</span></label>
+            <label><input type="radio" name="cloud" value="azure"><span><strong>Azure (preview)</strong>An Application Gateway in one region. Not yet tested on a live Azure subscription.</span></label>
+          </div>
+        </fieldset>
       </section>
 
       <section>
