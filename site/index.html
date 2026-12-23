@@ -136,6 +136,14 @@
           </picture>
           <figcaption>The flags request in Chrome DevTools, going to Acme's proxy. Recorded with the real SDK against a local stand-in for the proxy, with example flags.</figcaption>
         </figure>
+        <h3>Why all three URLs are the same</h3>
+        <figure>
+          <picture>
+            <source srcset="routing.png" media="(prefers-reduced-motion: reduce)">
+            <img src="routing.gif" width="1120" height="540" loading="lazy" alt="Three requests leave the app for flags.acme.com. The proxy matches each path to a rule: /sdk/poll/eval goes to clientsdk.launchdarkly.com, /sdk/stream/eval goes to clientstream.launchdarkly.com, and /events goes to events.launchdarkly.com.">
+          </picture>
+          <figcaption>The SDK adds a different path for each kind of traffic, and the proxy's rules send each path to the right LaunchDarkly host. The templates on this page include these rules. This example uses the RDN; without it, the paths differ but routing works the same way.</figcaption>
+        </figure>
       </section>
     </div>
   </main>
