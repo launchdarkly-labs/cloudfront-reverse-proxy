@@ -72,6 +72,7 @@ input::placeholder { color: var(--gray-03); }
 .switch label:has(:checked) { background: var(--blue); border-color: var(--blue); }
 .switch label:has(:focus-visible) { outline: 2px solid var(--lime); outline-offset: 2px; }
 .switch input { position: absolute; opacity: 0; }
+h3 { margin: 2.5rem 0 0; color: var(--white); }
 figure { margin: 1.5rem 0 0; }
 figure img { display: block; width: 100%; height: auto; border: 1px solid var(--gray-05); border-radius: 6px; }
 figcaption { margin-top: .5rem; font-size: .875rem; }
