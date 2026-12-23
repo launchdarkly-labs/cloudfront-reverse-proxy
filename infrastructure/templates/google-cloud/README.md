@@ -53,7 +53,7 @@ curl -N "https://flags.example.com/eval/<client-side ID>/$CONTEXT"
 ## Know the limits
 
 - **Streams end after 24 hours at most.** Google Cloud limits a stream's total length, not the silence in it. SDKs reconnect on their own.
-- **`useReport` may not work.** Google doesn't document support for the `REPORT` method. Use [`usePost`](../../../README.md#react-sdk-react-applications) with the RDN instead.
+- **`useReport` isn't supported.** Google doesn't document the `REPORT` method, and we haven't tested it. Use [`usePost`](../../../README.md#react-sdk-react-applications) with the RDN instead.
 - **Mobile SDKs aren't supported,** as with the CloudFront proxy.
 - **HTTPS only.** Port 80 is closed.
 - **Request logs are off,** because request URLs contain contexts.

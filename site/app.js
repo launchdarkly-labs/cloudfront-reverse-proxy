@@ -40,6 +40,7 @@ function rdnNote(sdk, rdn) {
 
 function render() {
   const c = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.trim()]));
+  c.type = c.tool === 'terraform' ? c.cloud : c.tool;
   c.domain = c.domain.toLowerCase();
   c.hostedZone = c.hostedZone.toLowerCase();
 

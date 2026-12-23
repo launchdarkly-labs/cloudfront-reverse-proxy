@@ -8,7 +8,7 @@ An AWS CloudFront distribution that acts as a reverse proxy for LaunchDarkly's S
 
 ## Set Up Your Proxy
 
-**[Open the setup page](https://launchdarkly-labs.github.io/cloudfront-reverse-proxy/)** to choose a proxy (CloudFront with CloudFormation or Terraform, Google Cloud, Azure, or nginx), fill in your details, and copy the deployment commands and SDK configuration. It also shows how your app's requests change. Everything runs in your browser; nothing you enter is sent anywhere.
+**[Open the setup page](https://launchdarkly-labs.github.io/cloudfront-reverse-proxy/)** to choose a proxy (CloudFormation, Terraform for AWS, Google Cloud or Azure, or nginx), fill in your details, and copy the deployment commands and SDK configuration. It also shows how your app's requests change. Everything runs in your browser; nothing you enter is sent anywhere.
 
 [![The setup page: choose a proxy, enter your details, and copy the commands to deploy it](docs/images/setup-page.png)](https://launchdarkly-labs.github.io/cloudfront-reverse-proxy/)
 
