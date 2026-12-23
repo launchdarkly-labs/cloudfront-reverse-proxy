@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: CloudFront proxy for LaunchDarkly SDKs and events, with automatic certificate creation and DNS validation (v1.2.0)
+Description: CloudFront proxy for LaunchDarkly SDKs and events, with automatic certificate creation and DNS validation (v1.3.0)
 
 Metadata:
-  Version: '1.2.0'
+  Version: '1.3.0'
   LastUpdated: '2026-12-22'
   Author: 'AWS CloudFront Proxy for LaunchDarkly'
 

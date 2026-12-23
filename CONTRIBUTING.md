@@ -163,6 +163,24 @@ In this repository, only admins can run the integration test, the release and a 
 - `main` needs an approved pull request, so the workflows on `main` are reviewed.
 - Optionally, required reviewers on the environment approve each run.
 
+#### Google Cloud and Azure Modules
+
+These have unit tests only: nothing deploys them to a live cloud. Pull requests run them, and `.github/scripts/check-route-parity.py` fails if a path goes to a different LaunchDarkly host than on AWS. When you change a route in one module, change it in all of them.
+
+```bash
+terraform -chdir=infrastructure/templates/google-cloud init && terraform -chdir=infrastructure/templates/google-cloud test
+terraform -chdir=infrastructure/templates/azure init && terraform -chdir=infrastructure/templates/azure test
+python3 .github/scripts/check-route-parity.py
+```
+
+With Docker, you can also run both modules' settings in Envoy and send real requests through them to LaunchDarkly. It takes about a minute, and needs a client-side ID, which isn't secret:
+
+```bash
+python3 tests/local-proxy/check.py --client-side-id <client-side ID>
+```
+
+Google Cloud's load balancer is built on Envoy, so this is a close stand-in for it. Azure's Application Gateway can't run locally, so for Azure this checks the module's routes, headers and timeouts, not how Azure behaves.
+
 ## Releasing
 
 Releases are published by `.github/workflows/release.yml`, which an admin starts by hand.
@@ -175,7 +193,7 @@ The workflow stops unless it runs from `main`, the version looks like `X.Y.Z` an
 The release has:
 
 - **Notes:** how to deploy that version with CloudFormation or Terraform, and GitHub's generated list of the pull requests merged since the last release. There's no CHANGELOG file: pull request titles are the changelog, so write them for someone reading the release.
-- **Assets:** `cloudfront.yaml`, `remove-cloudfront.yaml`, the Terraform module as a `.tar.gz`, and `SHA256SUMS`.
+- **Assets:** `cloudfront.yaml`, `remove-cloudfront.yaml`, the AWS, Google Cloud and Azure Terraform modules as `.tar.gz` files, and `SHA256SUMS`.
 
 Publishing a release doesn't change the one-click deploy templates: `deploy-template-to-s3-bucket.yml` still uploads them to S3 on every merge to `main`.
 

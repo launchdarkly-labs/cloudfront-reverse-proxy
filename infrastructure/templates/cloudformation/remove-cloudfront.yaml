@@ -1,8 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
-Description: 'Cleanup template - deletes the LaunchDarkly CloudFront proxy stack and only the resources it created (v1.2.0)'
+Description: 'Cleanup template - deletes the LaunchDarkly CloudFront proxy stack and only the resources it created (v1.3.0)'
 
 Metadata:
-  Version: '1.2.0'
+  Version: '1.3.0'
   LastUpdated: '2026-12-22'
   Author: 'AWS CloudFront Proxy for LaunchDarkly'
 

@@ -97,6 +97,8 @@ jobs:
             # Use a provider in us-east-1; see examples/basic.
           }
           \`\`\`
+
+          For Google Cloud or Azure (preview), use \`infrastructure/templates/google-cloud\` or \`infrastructure/templates/azure\` in the source instead; see the README there.
           NOTES
           } > notes.md
           cat notes.md
@@ -109,6 +111,10 @@ jobs:
           cp infrastructure/templates/cloudformation/cloudfront.yaml infrastructure/templates/cloudformation/remove-cloudfront.yaml dist/
           git archive --format=tar.gz --prefix="ld-cloudfront-proxy-terraform/" \
             -o "dist/ld-cloudfront-proxy-terraform-${TAG}.tar.gz" HEAD:infrastructure/templates/terraform
+          for cloud in google-cloud azure; do
+            git archive --format=tar.gz --prefix="ld-${cloud}-proxy-terraform/" \
+              -o "dist/ld-${cloud}-proxy-terraform-${TAG}.tar.gz" "HEAD:infrastructure/templates/${cloud}"
+          done
           (cd dist && sha256sum -- * > SHA256SUMS)
           cat dist/SHA256SUMS
 
